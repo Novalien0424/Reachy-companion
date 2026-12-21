@@ -11,6 +11,8 @@ From the repo root, use Python 3.11+ with curl. Omit the flag for HTTP-only chec
 python3 .agents/skills/reachy-mini-status/scripts/status.py --verify-package
 ```
 
+Add `--last-live` to read the latest managed GPT-Live visit through the same trusted SSH connection. The robot returns only allowlisted timestamps, event counts, modes and outcomes from the last 24 hours (at most 6,000 journal rows and 200 events). Missing start or end markers and omitted events limit what can be concluded about missed speech.
+
 The helper uses the Mac backend's settings loader. Process variables override the root `.env` for `REACHY_HOST` and `REACHY_SSH_USER`. Keep the address, credentials, raw status, and household data private. A reachability check needs no app launch, movement, media, or configuration changes.
 
 Interpret each observation independently.
