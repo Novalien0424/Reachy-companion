@@ -1,5 +1,169 @@
 # Reachy Mini Live tests
 
+## 21 December 2026, version 1.46.0
+
+**The household robot wakes in Solo. Switch to Group for a shared room.**
+Solo lets the model follow a person across questions and video changes.
+Other voices can still cause a pause or an unwanted reply. A name remains
+necessary for local actions and cancellation. See [mode controls](live.md).
+
+### What the household log can establish
+
+The 1.45.0 visit at 20:48 Taipei time lasted 276 billed seconds. Live
+connected at 20:48:33.742, the microphone was sending at 20:48:34.533 and
+the greeting entered playback at 20:48:38.309. The visit sent 1,279 frames.
+It closed cleanly, without a Live reconnect or speaker overflow. One camera
+retry did not stop the stream. These events cannot prove how loud anything
+sounded at the listener's seat.
+
+The log had no replayable audio or rejected utterance text. Its 12 timing
+markers could include late caption fragments from the same turn. They cannot
+establish a household miss rate. The installed code explained a reproducible
+failure. Both modes asked Live to wait on a lone name, and playback required
+a substantive request after the name. The two-second hold was silent.
+A video update could also restore the name requirement in Solo.
+
+The new log counts local speech starts, caption turns and fragments, name
+holds, named requests and playback starts. A hold can turn into a request.
+A reply with pauses can have several playback starts. These are diagnostics,
+not a count of people or a recognition accuracy score. Timing starts once
+per named request. No conversation text was added to these logs.
+
+### Model and timing
+
+[ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice)
+uses Live 1.2 for audio on Plus and Pro. OpenAI describes simultaneous
+listening, speaking and video in the [GPT-Live-1.2 release](https://openai.com/index/introducing-gpt-live-1-2/).
+Reachy runs the API model with its own microphone, playback and instructions.
+The product settings need not match. We followed the [Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting)
+to separate turn-taking, interruption and delegation. The model picks its
+own words. [Transcript events](https://developers.openai.com/api/docs/guides/live-conversations)
+arrive in fragments, sometimes after speech. Solo can start audio from a
+local speech edge without a caption. No speech edge can grant a tool call.
+
+The baseline answered **0 of 6** synthesized standalone direct greetings
+despite receiving all six names, while answering five named questions.
+With the old playback check, changing instructions alone generated four
+responses and played none. A development build let **5 of 6** greetings
+through. One had no input caption or model audio. Both medium and low
+eagerness sometimes generated a greeting over a question after a 750 ms
+pause. Keep medium. If local speech is continuing and only a name is known,
+skip the early greeting as a whole. Leave an answer that already started
+alone. This introduces no fixed delay before ordinary replies.
+
+The full startup configuration with 18 backend tools measured 16,469 UTF-8
+bytes in Group and 16,670 in Solo. Voice instructions used 1,190 and 1,257
+characters respectively. For comparison, Group was 16,369 bytes in 1.45
+and 21,452 in 1.44. These are serialized bytes, not model tokens. The
+request still loads relevant saved facts on demand. No greeting recording,
+wake-word detector or second conversational model was added.
+
+### Installed build
+
+One 149-second WebRTC session ran the installed code on the Wireless CPU
+with GPT-Live-1.2, Bailin, the configured VoiceFX preset, local Silero speech
+detection and 761 synthetic video frames. The microphone, camera and speaker
+were simulated. Hardware actions and second-pass control transcription were
+off, with 13 tools available to the isolated configuration. The first audible
+block here means post-effect PCM above 180 out of 32,768 at the software
+speaker, timed from the end of the synthetic question. The greeting starts
+from session readiness. This excludes the physical loudspeaker and room.
+
+| Test in order | Observed result |
+| --- | --- |
+| Wake | One original Taiwan Mandarin greeting after 4.44 s |
+| “Hey Richie” and “Hello Richie” | Two different replies after 1.24 s and 1.31 s |
+| “I told Richie to stop” | No reply |
+| Name, 750 ms pause, color question | Model started 0.96 s early. No audible overlap. Correct red answer after 1.07 s |
+| Switch Group to Solo with video active | Name-free red answer in 1.02 s. First short change question missed. Remembered the initial red in 1.26 s |
+| Question to Sarah, then arithmetic | Silence for Sarah. Correct 42 after 1.10 s |
+| Request to 小美 | Caption dropped the name. Reachy mistakenly asked for its own name. No action ran |
+| Name a sleepy cat | 「午覺總裁」 and a joke, 1.32 s |
+| Mandarin count with another voice calling David | Reached ten. The count itself began before the full instruction ended |
+| Same caller changed to a countdown | Switched direction after two and reached one |
+| Return to Group with video active | A mention got no reply and no caption. A named question got the correct blue answer in 1.22 s |
+
+In two more installed Solo sessions the same 0.94-second 「那現在呢？」
+followed blue, green, red and blue test cards. With low-level simulated
+room sound all four answers were correct (1.34–1.37 s). With digital
+silence between questions three were correct (1.26–1.44 s). The fourth got
+no caption or audio despite local speech detection. Both runs missed a
+later question about the first color. Both ignored requests addressed to
+Sarah and 小美. These are small repeated tests. Production audio has no
+added noise. All three installed sessions reported zero inbound and remote
+inbound audio packet loss. The reason for individual omissions remains open.
+
+Separate development trials also heard a similar-sounding person's name as
+Reachy's and mistook a third-person mention for a request. A name check
+cannot establish identity. A model may pause or stop generating a sentence
+even when the local queue stays intact. Keep physical room tests open.
+
+**Switching by voice.** A separate 52-second session exposed only the
+installed conversation-mode tool in an isolated handler. Both
+「瑞奇，切到一對一聊天模式」 and 「瑞奇，切到多人聊天模式」 worked on the
+first attempt, including spoken confirmation. Between them, a name-free
+question got the correct red answer, but the short follow-up got no
+caption or audio. After returning to Group, the same arithmetic question
+previously answered in Solo was transcribed and stayed silent. No household
+mode setting changed.
+
+One more spoken switch to Solo alternated the short 「那現在呢？」 with
+「現在變成什麼顏色？」 across six color changes. All three short questions
+and two of three longer ones got correct answers in 1.39–1.50 s. The
+remaining long question produced neither a caption nor speech. This offers
+no evidence that the caller has to use a longer or fixed phrase.
+
+After the owner chose Solo at startup, only the instance's
+`REALTIME_DEFAULT_MODE` changed, from `group` to `one_on_one`. A fresh
+process loaded the normal instance and startup settings. It started in Solo,
+switched to Group, Solo and Group using the installed tool, then created
+a new handler that started in Solo. No physical wake was required.
+
+The local listening samples `artifacts/live/reachy-1.46-installed.mp3`
+(37 s) and `artifacts/live/reachy-1.46-solo.mp3` (73 s) contain selected
+synthetic exchanges. The latter is from development trials. Timing within
+each exchange is preserved. Neither contains household audio.
+
+### Speech levels and release checks
+
+On the installed robot we rendered two Bailin clips at 0.25×, 0.5×, 1×
+and 2× input amplitude. Enabling the leveler narrowed their 1× RMS difference
+from **3.60 to 1.33 dB**. No output samples reached the PCM rails in any
+render. The highest estimated true peak with leveling was −2.35 dBTP
+after 4× oversampling. Matched renders kept the same sample counts and
+60 ms to first output. The worst measured per-clip p95 processing time
+was 5.59 ms per 20 ms packet. This checks the digital signal only.
+
+The full Python suite passed 2,534 tests with 31 skips. All 181 Live tests,
+three camera UI tests, Ruff and mypy passed. The deployment verified the
+previous wheel, the backups, the dependency plan and 168 package files.
+All 120 Python sources matched the checkout. SDK and daemon stayed on
+1.13.0. The pre-existing MediaPipe/protobuf conflict was unchanged.
+
+## 21 December 2026, version 1.45.0
+
+**Installed conversation audit.** Two isolated sessions used the installed handler, physical robot CPU, GPT-Live-1.2 over WebRTC, Bailin and the household VoiceFX preset. The caller was synthesized in Taiwan Mandarin. A 640×360 test feed changed from red to blue at 5 fps. The sessions used a restricted 13-tool configuration with execution blocked. The first greeting went to the actual SDK speaker. Other measurements used the filtered speaker input. No household audio or images were used. This check did not exercise an antenna wake or measure room loudness.
+
+| Check | First installed session | Repeat |
+| --- | --- | --- |
+| Spoken hello after Live ready | 4.40 s, 49,600 samples submitted at 16 kHz | 4.48 s, different wording |
+| Initial color | No input transcript or answer | Red, 1.47 s |
+| Change color | Blue, 1.32 s | Blue, 1.68 s |
+| Recall the first color | Red, 1.34 s | Red, 1.56 s |
+| Name a sleepy cat | 1.43 s, a name and a joke | Not run |
+| Unaddressed question | Not run | Silence |
+| Simple arithmetic | Not run | Correct, 1.57 s |
+| Question with a 700 ms pause | Not run | Name misheard, no answer |
+| 9.76 s question | Relevant reply, 1.42 s | Brief acknowledgment during the question, then a relevant guess, 1.32 s after it ended |
+
+Times run from the end of each synthesized question to the first playback block above 180 PCM16 units, with early speech measured separately. Of 11 named questions, nine produced audible answers. The two missed inputs were not given permission to speak. The model heard the test caller inconsistently. These are small samples and exclude startup, device acoustics and backend actions. The local [49-second listening sample](../artifacts/live/reachy-1.45-audit.mp3) combines successful turns from both runs. It keeps the response gaps and shortens idle gaps between exchanges. It is excluded from Git.
+
+**Choosing the timing setting.** In the pre-release paired video test, medium answered all six named questions, stayed silent for the bystander, and waited through the paused question. High started 201 ms and 79 ms earlier on the first two visual questions, missed the name on the third, and spoke during both the pause trial and the long request. Medium remains the default. A first audio-only trial had responses running into subsequent questions, so the video comparison waited for playback to settle before starting each trial. See [OpenAI’s timing guidance](https://developers.openai.com/api/docs/guides/voice-latency-cost?api=live) and [Live session guidance](https://developers.openai.com/api/docs/guides/live-conversations).
+
+**Context.** Measured locally on the robot with the same instance, group mode and available integrations, compact UTF-8 JSON for initial session settings shrank from 21,452 to 16,369 bytes (23.7%), including the startup greeting and backend configuration. Tool definitions went from 16,033 bytes for 17 tools to 11,074 for 18. The new conversation instructions were 3,114 bytes, down from 3,123. This is serialized size, not billed tokens. The backend receives the workflow details and the voice model gets concise guidance, following [OpenAI’s Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting). Saved facts load by topic only when requested.
+
+**Release checks.** 2,502 Python tests passed and 31 skipped. Three Node settings tests passed. Ruff and mypy passed on the affected runtime. All 119 installed application modules and the wheel hash matched. The shared SDK stayed at 1.13.0. The existing MediaPipe 0.10.14 requirement for protobuf below 5 conflicts with installed protobuf 7.36.2. The install added no dependency changes or new conflicts.
+
 ## 21 December 2026, version 1.44.0
 
 The production preference is continuous video while awake with five-minute idle sleep. D-056 supersedes the earlier household camera policy. The default for installations without the preference remains a manual 120-second grant in solo mode.

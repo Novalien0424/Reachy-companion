@@ -140,7 +140,7 @@ async def test_tv_refresh_observes_natural_end(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,tv", [("one_on_one", False), ("group", False), ("record", False), ("group", True)])
 async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, mode, tv):
-    """Room conversation cannot start a reply or cut off a named request."""
+    """Solo lets Live choose replies. Room speech never cancels work or authorizes a tool."""
     monkeypatch.setenv("REALTIME_DEFAULT_MODE", mode)
     monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
     monkeypatch.setattr(live.music_hooks, "on_user_speech_candidate", Mock())
@@ -167,7 +167,11 @@ async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, 
     await utter("我們去吃什麼", 0)
     handler._audio(packet)
     assert not handler._can_act()
-    handler.player.feed.assert_not_called()
+    if mode == "one_on_one" and not tv:
+        handler.player.feed.assert_called_once()
+        handler.player.feed.reset_mock()
+    else:
+        handler.player.feed.assert_not_called()
     live.music_hooks.on_user_speech_candidate.assert_not_called()
     await utter("瑞奇，總結一下", 3000)
     assert handler._can_act()
@@ -180,7 +184,7 @@ async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, 
     handler.player.reset.assert_not_called()
     handler.player.speaking = False
     handler._audio(packet)
-    assert handler.player.feed.call_count == 2
+    assert handler.player.feed.call_count == (3 if mode == "one_on_one" and not tv else 2)
     await utter("Richie, stop!", 9000)
     handler.player.reset.assert_called_once()
     handler._interrupt()
@@ -299,3 +303,327 @@ async def test_continuous_camera_disabled(monkeypatch):
     await handler._sync_video(live.time.monotonic())
     handler.peer.set_video.assert_not_called()
     assert not handler.live_status()["available"]
+
+
+@pytest.mark.asyncio
+async def test_wake_greeting_is_speech_only_once_per_visit(monkeypatch, tmp_path):
+    """The initial developer input neither grants a tool nor opens the next turn."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    monkeypatch.setenv("LIVE_WAKE_GREETING", "true")
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
+    deps = ToolDependencies(None, Mock(), instance_path=tmp_path)
+    handler = live.LiveHandler(deps, tmp_path)
+    handler.tools = Mock(config=lambda: {}, handle=AsyncMock())
+    handler.peer = Mock()
+    handler.player = Mock(speaking=False)
+    settings = await handler._settings()
+    assert len(settings["input"]) == 1
+    assert settings["input"][0]["role"] == "developer"
+    assert "台灣國語" in settings["input"][0]["content"][0]["text"]
+    assert not handler._may_speak()
+    await handler._event({"type": "session.started"})
+    assert handler._may_speak() and not handler._can_act() and not handler.guard.claim()
+    handler.player.feed.side_effect = lambda data: setattr(handler.player, "speaking", True)
+    handler._audio(bytes(960))
+    handler.player.feed.assert_called_once()
+    handler.player.speaking = False
+    assert not handler._may_speak()
+    assert "input" not in await handler._settings()
+    rebuilt = live.LiveHandler(deps, tmp_path)
+    rebuilt.tools = handler.tools
+    assert "input" not in await rebuilt._settings()
+    await handler._event(
+        {"type": "session.input_transcript.delta", "delta": "幫我開燈", "start_ms": 20, "end_ms": 800}
+    )
+    assert not handler._may_speak() and not handler.guard.claim()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["record", "mute", "disabled", "interrupted", "room", "late mute"])
+async def test_wake_greeting_respects_mode_and_operator(monkeypatch, tmp_path, reason):
+    """Never queue greetings in a silent visit or keep a stale startup permit."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "record" if reason == "record" else "group")
+    monkeypatch.setenv("LIVE_WAKE_GREETING", "false" if reason == "disabled" else "true")
+    handler = live.LiveHandler(ToolDependencies(None, Mock()), tmp_path)
+    handler.tools = Mock(config=lambda: {}, handle=AsyncMock())
+    handler.set_mic_muted(reason == "mute")
+    settings = await handler._settings()
+    assert ("input" in settings) == (reason in ("interrupted", "room", "late mute"))
+    if reason == "late mute":
+        handler.set_mic_muted(True)
+    await handler._event({"type": "session.started"})
+    if reason == "interrupted":
+        handler._interrupt()
+    elif reason == "room":
+        await handler._event({"type": "session.input_transcript.delta", "delta": "噢", "start_ms": 0, "end_ms": 50})
+    assert not handler._may_speak()
+    assert not handler.guard.claim()
+
+
+@pytest.mark.asyncio
+async def test_long_question_keeps_audio_without_extending_action_or_permitting_another_turn(monkeypatch):
+    """Late first audio can play after a long question. A stale transcript cannot renew it."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    monkeypatch.setattr(live.music_hooks, "on_user_speech_candidate", Mock())
+    now = 100.0
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: now))
+    handler = live.LiveHandler(ToolDependencies(None, Mock()))
+    handler.guard = live.LiveActionGuard(handler.mode, clock=lambda: now)
+    handler.peer = Mock()
+    handler._ready = True
+    handler.player = Mock(speaking=False)
+    for index in range(18):
+        event = {
+            "type": "session.input_transcript.delta",
+            "start_ms": index * 1000,
+            "end_ms": (index + 1) * 1000,
+            "delta": "瑞奇，我想知道" if not index else "後來",
+        }
+        await handler._event(event)
+        if index == 3:
+            handler.player.speaking = True
+            handler._audio(bytes(960))
+            handler.player.speaking = False
+            handler.player.feed.reset_mock()
+        now += 1
+    assert handler.guard.turn_number == 1 and not handler.guard.claim()
+    deadline = handler._reply_until
+    await handler._event(event)
+    assert handler._reply_until == deadline
+    assert handler._may_speak()
+    handler.player.feed.side_effect = lambda data: setattr(handler.player, "speaking", True)
+    handler._audio(bytes(960))
+    handler.player.feed.assert_called_once()
+    handler.player.speaking = False
+    now += 1.2
+    assert handler._may_speak()
+    handler.guard.finish_input()
+    await handler._event(
+        {"type": "session.input_transcript.delta", "delta": "你覺得呢", "start_ms": 20000, "end_ms": 20500}
+    )
+    assert not handler._may_speak()
+    handler._audio(bytes(960))
+    handler.player.feed.assert_called_once()
+
+
+@pytest.fixture
+def live_conversation(monkeypatch):
+    """Provide a quiet room and track the model, speaker and tool boundaries separately."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
+    monkeypatch.setenv("LIVE_CONTROL_RECOVERY", "false")
+    monkeypatch.setattr(live.music_hooks, "on_user_speech_candidate", Mock())
+    monkeypatch.setattr(live.music_hooks, "on_turn_without_response", Mock())
+    monkeypatch.setattr(live.tv_session, "active", lambda: False)
+    monkeypatch.setattr(live.PLAYER, "current", lambda: None)
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    h = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    h.guard = live.LiveActionGuard(h.mode, clock=lambda: clock.now)
+    h.peer = Mock(video_active=False, send=AsyncMock())
+    h.tools = Mock(busy=False, handle=AsyncMock(), config=lambda: {"responses": {"tools": []}})
+    h.player = Mock(speaking=False)
+    h._ready = True
+    h._mark_activity = Mock()
+
+    async def caption(text, start=0, duration=600):
+        await h._event(
+            {"type": "session.input_transcript.delta", "delta": text, "start_ms": start, "end_ms": start + duration}
+        )
+
+    return h, clock, caption
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["Hey Richie", "Hello, Reachy!", "嗨，瑞奇", "里奇"])
+async def test_live_chooses_group_greeting_and_words(live_conversation, call):
+    """Only native audio may answer the call, with no forced message or fixed playback."""
+    h, clock, caption = live_conversation
+    await caption(call)
+    assert h._may_speak() and not h._can_act() and not h.guard.claim()
+    h.peer.send.assert_not_called()
+    h.player.feed.assert_not_called()
+    clock.now += 1
+    h.player.feed.side_effect = lambda _: setattr(h.player, "speaking", True)
+    h._audio(b"native audio")
+    h.player.feed.assert_called_once_with(b"native audio")
+    h.player.speaking = False
+    assert not h._may_speak()
+    await caption("stop!", 800)
+    assert not h.guard.claim() and not h.guard.take_stop()
+    h.tools.cancel.assert_not_called()
+    h.player.reset.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_name_can_flow_straight_into_a_question(live_conversation):
+    """Do not ask for another response when a sentence continues after a name."""
+    h, clock, caption = live_conversation
+    await caption(" Hey")
+    await caption(", Reach", 600, 200)
+    await caption("y", 800, 200)
+    assert h._may_speak() and not h.guard.claim()
+    clock.now += 0.74
+    await caption(", what color is this?", 1740, 900)
+    assert h._may_speak() and h.guard.request == "what color is this?" and h.guard.claim()
+    h.player.feed.assert_not_called()
+    h.peer.send.assert_not_called()
+    assert h._named_requests == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["group", "solo"])
+async def test_name_with_continuing_speech_waits_for_the_question(live_conversation, mode):
+    """Late name captions should not cause a greeting over a continuing question."""
+    h, clock, caption = live_conversation
+    await h.set_conversation_mode(mode)
+    h.on_local_speech(True)
+    h.on_local_speech(False)
+    h.on_local_speech(True)
+    await caption("Hey, Richie")
+    h._audio(b"early greeting")
+    h.player.feed.assert_called_once_with(b"early greeting", wait_for_pause=True)
+    assert h.guard.speech_only and not h.guard.claim()
+    clock.now += 0.7
+    await caption(" what color is this?", 1350)
+    h.on_local_speech(False)
+    h._audio(b"the answer")
+    h.player.feed.assert_called_with(b"the answer")
+    assert h.guard.request == "what color is this?"
+    h.player.reset.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_captionless_solo_question_uses_end_of_speech_unless_stopped(live_conversation):
+    """A late end edge should extend a long question but never undo cancellation."""
+    h, clock, _ = live_conversation
+    await h.set_conversation_mode("solo")
+    h.on_local_speech(True)
+    clock.now += 12
+    h.on_local_speech(False)
+    clock.now += 1
+    assert h._may_speak() and not h._can_act()
+    h.on_local_speech(True)
+    h._interrupt()
+    h.on_local_speech(False)
+    assert not h._may_speak()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["tv", "music", "job", "record", "mute", "sleep", "speaking"])
+async def test_idle_greeting_never_preempts_work(live_conversation, monkeypatch, case):
+    """Ignore idle greetings whenever playback or an accepted job owns the floor."""
+    h, _, caption = live_conversation
+    if case == "tv":
+        monkeypatch.setattr(live.tv_session, "active", lambda: True)
+    if case == "music":
+        monkeypatch.setattr(live.PLAYER, "current", lambda: object())
+    if case == "job":
+        h.tools.busy = True
+    if case == "record":
+        await h.set_conversation_mode("record")
+    if case == "mute":
+        h.set_mic_muted(True)
+    if case == "sleep":
+        h.deps.sleep_requested = True
+    if case == "speaking":
+        h.player.speaking = True
+    await caption("Hello Richie")
+    assert not h.guard.claim() and h._conversation_until == 0
+    h.player.speaking = False
+    assert not h._may_speak()
+    h.player.reset.assert_not_called()
+    h.tools.cancel.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_conversation):
+    """Give Live conversational control while keeping commands and visit memory protected."""
+    h, clock, caption = live_conversation
+    await h.set_conversation_mode("solo")
+    assert not h._may_speak()
+    h.on_local_speech(True)
+    h.on_local_speech(False)
+    assert h._may_speak() and not h.guard.claim()
+    h.player.feed.side_effect = lambda _: setattr(h.player, "speaking", True)
+    h._audio(b"voice before the first caption")
+    h.player.feed.assert_called_once()
+    await caption("那現在呢")
+    assert not h._can_act() and not h.guard.claim()
+    await caption("David, stop talking and come here", 2000)
+    h.player.speaking = False
+    clock.now += 2.4
+    h._audio(b"continuation")
+    assert h.player.feed.call_count == 2
+    h.tools.cancel.assert_not_called()
+    h.player.reset.assert_not_called()
+    h._flush_text()
+    assert not h.deps.session_transcript
+    h.player.speaking = False
+    clock.now += 8
+    assert not h._may_speak()
+
+
+@pytest.mark.asyncio
+async def test_solo_does_not_grant_tools_or_playback_controls(live_conversation, monkeypatch):
+    """Switch to name-only speech during media and keep a fresh name for cancellation."""
+    h, _, caption = live_conversation
+    await h.set_conversation_mode("solo")
+    await caption("turn off the lights")
+    assert h._may_speak() and not h.guard.claim()
+    monkeypatch.setattr(live.tv_session, "active", lambda: True)
+    await caption("stop!", 2500)
+    assert not h._may_speak() and not h._can_act()
+    h.player.reset.assert_not_called()
+    h.tools.cancel.assert_not_called()
+    monkeypatch.setattr(live.tv_session, "active", lambda: False)
+    await caption("Richie, stop!", 5000)
+    assert not h._may_speak()
+    h.player.reset.assert_called_once()
+    h.tools.cancel.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_solo_opportunity_ends_on_mute_or_mode_change(live_conversation):
+    """No delayed caption can make a prior solo opportunity survive a mode switch."""
+    h, clock, caption = live_conversation
+    await h.set_conversation_mode("solo")
+    await caption("你好")
+    assert h._may_speak()
+    h.set_mic_muted(True)
+    h.set_mic_muted(False)
+    assert not h._may_speak()
+    await caption("你好")
+    assert not h._may_speak()
+    await caption("這是什麼", 3000)
+    assert h._may_speak()
+    await h.set_conversation_mode("group")
+    await caption("這是什麼", 3000)
+    assert not h._may_speak()
+    await h.set_conversation_mode("record")
+    h.on_local_speech(True)
+    await caption("Hello Richie", 6000)
+    assert not h._may_speak()
+    clock.now += 0.3
+    await h.set_conversation_mode("solo")
+    assert not h._may_speak()
+    messages = [args.args[0]["content"] for args in h.peer.send.await_args_list if "content" in args.args[0]]
+    assert "不必叫名字" in messages[-1] and "每個新請求及追問" not in messages[-1]
+    assert "安靜記錄" in messages[-2] and "每個新請求及追問" in messages[-3]
+
+
+@pytest.mark.asyncio
+async def test_first_audio_is_counted_once_even_as_captions_continue(live_conversation, caplog):
+    """Late transcript fragments should not count already-playing PCM as a new answer."""
+    h, clock, caption = live_conversation
+    caplog.set_level("INFO")
+    h.player.feed.side_effect = lambda _: setattr(h.player, "speaking", True)
+    await caption("瑞奇，這是什麼")
+    clock.now += 1
+    h._audio(b"reply")
+    await caption("顏色", 600)
+    clock.now += 0.01
+    h._audio(b"more")
+    assert caplog.text.count("first audio after latest input") == 1
+    assert "瑞奇" not in caplog.text
+    assert h._spoken == 1 and h._named_requests == 1

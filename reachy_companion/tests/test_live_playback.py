@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import soxr
 import numpy as np
 import pytest
 
@@ -43,13 +44,28 @@ def rig(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(music_hooks, "on_response_audio", on_response_audio)
     monkeypatch.setattr(music_hooks, "on_assistant_turn_ended", ended)
     monkeypatch.setattr(music_hooks, "on_user_speech_candidate", Mock())
+    for name in (
+        "LIVE_SPEECH_GAIN_DB",
+        "LIVE_SPEECH_LEVELING",
+        "VOICEFX_GAIN_DB",
+        "VOICEFX_COMB_MS",
+        "VOICEFX_COMB_MIX",
+        "VOICEFX_COMB_FEEDBACK",
+        "VOICEFX_RINGMOD_HZ",
+        "VOICEFX_RINGMOD_MIX",
+        "VOICEFX_CEILING_DBFS",
+        "VOICEFX_KNEE",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("VOICEFX_PITCH_SEMITONES", "5")
     clock = Clock()
     played = Mock()
     audio = SimpleNamespace(clear_player=Mock())
     deps = SimpleNamespace(movement_manager=Mock(), reachy_mini=SimpleNamespace(media=SimpleNamespace(audio=audio)))
     queue = asyncio.Queue()
-    yield SimpleNamespace(clock=clock, played=played, deps=deps, audio=audio, queue=queue, started=started, ended=ended)
+    yield SimpleNamespace(
+        clock=clock, played=played, deps=deps, audio=audio, queue=queue, started=started, ended=ended
+    )
     audio_drain.reset()
 
 
@@ -62,6 +78,30 @@ def _silence(milliseconds: int) -> bytes:
     return bytes(milliseconds * 48)
 
 
+@pytest.mark.parametrize("gap", ["packets", "clock", "reset"])
+def test_skip_early_greeting_as_a_whole_then_play_answer(rig, gap):
+    """The arrival of a question must not expose a fragment of a skipped greeting."""
+    player = LivePlayback(rig.deps, rig.queue, clock=rig.clock)
+    player.feed(_tone(80), wait_for_pause=True)
+    player.feed(_silence(40))
+    player.feed(_tone(120))
+    assert rig.queue.empty() and not player.speaking
+    rig.started.assert_not_called()
+    if gap == "packets":
+        player.feed(_silence(200))
+    elif gap == "clock":
+        rig.clock.now += 0.22
+    else:
+        player.reset()
+    player.feed(_tone(200))
+    assert player.speaking
+    count = rig.queue.qsize()
+    player.feed(_tone(80), wait_for_pause=True)
+    assert rig.queue.qsize() > count
+    rig.started.assert_called_once()
+    rig.audio.clear_player.assert_not_called()
+
+
 def _read_pcm(queue: asyncio.Queue) -> np.ndarray:
     chunks = []
     while not queue.empty():
@@ -70,6 +110,129 @@ def _read_pcm(queue: asyncio.Queue) -> np.ndarray:
         assert signal.dtype == np.int16
         chunks.append(signal)
     return np.concatenate(chunks) if chunks else np.empty(0, dtype=np.int16)
+
+
+def _render(rig, data: bytes) -> tuple[np.ndarray, list[int]]:
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    chunks = []
+    for offset in range(0, len(data), 960):
+        playback.feed(data[offset : offset + 960])
+        chunks.append(_read_pcm(rig.queue))
+        rig.clock.now += 0.02
+    rig.clock.now += 0.2
+    playback.tick()
+    chunks.append(_read_pcm(rig.queue))
+    playback.reset()
+    return np.concatenate(chunks), [len(chunk) for chunk in chunks]
+
+
+def _rms(pcm: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(pcm.astype(np.float64) ** 2)))
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_live_speech_gain_soft_voice_and_bypass(monkeypatch: pytest.MonkeyPatch, rig, enabled: bool) -> None:
+    """Default +3 dB preserves packet timing, with the disabled path unaffected."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1" if enabled else "0")
+    monkeypatch.setenv("VOICEFX_GAIN_DB", "5")
+    monkeypatch.setenv("LIVE_SPEECH_LEVELING", "false")
+    data = _tone(300, amplitude=1000)
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", "0")
+    reference, timing = _render(rig, data)
+    monkeypatch.delenv("LIVE_SPEECH_GAIN_DB")
+    pcm, boosted_timing = _render(rig, data)
+    assert timing == boosted_timing
+    gain_db = 20 * np.log10(_rms(pcm) / _rms(reference))
+    assert gain_db == pytest.approx(3.0 if enabled else 0.0, abs=0.03)
+
+
+def test_live_speech_gain_respects_operator_settings(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """Explicit gain remains independent of VoiceFX's configured makeup gain."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1")
+    monkeypatch.setenv("VOICEFX_GAIN_DB", "-4")
+    monkeypatch.setenv("LIVE_SPEECH_LEVELING", "false")
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", "0")
+    data = _tone(300, amplitude=1000)
+    reference, _ = _render(rig, data)
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", "-2")
+    pcm, _ = _render(rig, data)
+    assert 20 * np.log10(_rms(pcm) / _rms(reference)) == pytest.approx(-2.0, abs=0.03)
+    monkeypatch.setenv("VOICEFX_GAIN_DB", "2")
+    louder, _ = _render(rig, data)
+    assert 20 * np.log10(_rms(louder) / _rms(pcm)) == pytest.approx(6.0, abs=0.03)
+
+
+def test_live_speech_leveling_reduces_reply_volume_difference(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """A soft reply comes forward while a louder reply retains headroom."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1")
+    levels = []
+    for amplitude in (1000.0, 12000.0):
+        data = _tone(800, amplitude=amplitude)
+        monkeypatch.setenv("LIVE_SPEECH_LEVELING", "false")
+        reference, timing = _render(rig, data)
+        monkeypatch.delenv("LIVE_SPEECH_LEVELING")
+        pcm, leveled_timing = _render(rig, data)
+        # The DSP emits on the same packet schedule and adds no buffering.
+        assert timing[:-1] == leveled_timing[:-1]
+        levels.append((20 * np.log10(_rms(reference)), 20 * np.log10(_rms(pcm))))
+    soft, loud = levels
+    assert soft[1] > soft[0] + 2
+    assert loud[1] < loud[0] - 1
+    assert loud[1] - soft[1] < loud[0] - soft[0] - 4
+
+
+@pytest.mark.parametrize("enabled,gain", [(False, "3"), (True, "0")])
+def test_live_speech_leveling_respects_bypass(monkeypatch: pytest.MonkeyPatch, rig, enabled: bool, gain: str) -> None:
+    """VoiceFX bypass and explicit zero Live gain use the original path."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1" if enabled else "0")
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", gain)
+    data = _tone(500, amplitude=1000)
+    monkeypatch.setenv("LIVE_SPEECH_LEVELING", "false")
+    reference, timing = _render(rig, data)
+    monkeypatch.setenv("LIVE_SPEECH_LEVELING", "true")
+    pcm, leveled_timing = _render(rig, data)
+    assert timing == leveled_timing
+    assert 20 * np.log10(_rms(pcm) / _rms(reference)) == pytest.approx(0, abs=0.03)
+
+
+def test_live_speech_leveling_preserves_explicit_output_gain(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """The active leveler does not compensate for the operator's output gain."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1")
+    data = _tone(500, amplitude=1000)
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", "-2")
+    quiet, _ = _render(rig, data)
+    monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", "3")
+    loud, _ = _render(rig, data)
+    assert 20 * np.log10(_rms(loud) / _rms(quiet)) == pytest.approx(5, abs=0.03)
+
+
+@pytest.mark.parametrize("ceiling_dbfs", [-1.0, -4.0, 0.0])
+def test_live_speech_gain_limits_resampling_overshoot(
+    monkeypatch: pytest.MonkeyPatch, rig, ceiling_dbfs: float
+) -> None:
+    """Full-scale peaky PCM cannot hit either int16 rail via the resampler."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "1")
+    monkeypatch.setenv("VOICEFX_CEILING_DBFS", str(ceiling_dbfs))
+    # Include sharp broadband edges with and without the pitch/comb processing.
+    samples = np.frombuffer(_tone(300, freq=440.0, amplitude=32000), dtype="<i2")
+    square = np.where(samples >= 0, 32767, -32768).astype("<i2")
+    time = np.arange(samples.size) / 24000
+    # A harmonic signal with speech-like syllable envelopes and high crest factor.
+    speech = sum(weight * np.sin(2 * np.pi * freq * time) for freq, weight in ((220, 0.44), (660, 0.25), (1430, 0.2)))
+    speech *= np.sin(np.pi * (time % 0.1) / 0.1) ** 2
+    speech_pcm = (speech * (32700 / np.max(np.abs(speech)))).astype("<i2")
+    limit = round(32768 * 10 ** (min(-3.0, ceiling_dbfs) / 20))
+    for gain in ("3", "12"):
+        monkeypatch.setenv("LIVE_SPEECH_GAIN_DB", gain)
+        for signal in (samples, speech_pcm, square):
+            pcm, _ = _render(rig, signal.tobytes())
+            assert 2000 < np.max(np.abs(pcm.astype(np.int32))) <= limit
+            assert not np.any((pcm == 32767) | (pcm == -32768))
+            reconstructed = soxr.resample(pcm.astype(np.float32) / 32768, 16000, 64000, quality="HQ")
+            assert np.max(np.abs(reconstructed)) < 1.0
+        monkeypatch.setenv("VOICEFX_PITCH_SEMITONES", "0")
+        monkeypatch.setenv("VOICEFX_COMB_MIX", "0")
+        monkeypatch.setenv("VOICEFX_GAIN_DB", "0")
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -213,7 +376,9 @@ def test_voice_effect_changes_waveform(monkeypatch: pytest.MonkeyPatch, rig) -> 
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_decoded_idle_after_speech_retires_music_and_motion(monkeypatch: pytest.MonkeyPatch, rig, enabled: bool) -> None:
+def test_decoded_idle_after_speech_retires_music_and_motion(
+    monkeypatch: pytest.MonkeyPatch, rig, enabled: bool
+) -> None:
     """Simulate the persistent one-bit residue measured on the Wireless peer."""
     monkeypatch.setenv("VOICEFX_ENABLED", "1" if enabled else "0")
     playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)

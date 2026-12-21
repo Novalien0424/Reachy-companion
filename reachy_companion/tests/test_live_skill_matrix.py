@@ -177,6 +177,7 @@ async def test_real_config_and_invalid_arguments(session):
         "head",
         "face",
         "memory",
+        "recall",
         "home_control",
         "music",
         WEB,
@@ -376,3 +377,25 @@ async def test_modes_record_summary_and_sleep(session, monkeypatch):
     assert session.bridge.farewell_requested
     session.deps.begin_sleep.assert_called_once()
     session.deps.go_to_sleep.assert_not_called()  # The handler owns the post-farewell pose.
+
+
+@pytest.mark.asyncio
+async def test_live_recall_is_targeted_bounded_and_read_only(session):
+    """Only the accepted question can supply a lookup term. Never forward a whole memory file."""
+    from reachy_companion.memory import add_memory_fact, list_memory_facts
+
+    for fact in ["unrelated", "旅行時帶帳篷", "旅行時帶相機", "旅行時帶背包"]:
+        add_memory_fact(session.deps.instance_path, fact)
+    before = list_memory_facts(session.deps.instance_path)
+    assert "旅行時" not in json.dumps(session.bridge.config(), ensure_ascii=False)
+    session.bridge._request = lambda: "你還記得上次旅行嗎？"
+    result = await session.invoke("recall", {"query": "旅行"})
+    assert result == {"shared_facts": ["旅行時帶背包", "旅行時帶相機"]}
+    for query in ("unrelated", "上次", " ", "旅行時"):
+        assert "error" in await session.invoke("recall", {"query": query})
+    session.bridge._request = lambda: "幫我安排旅行"
+    assert "error" in await session.invoke("recall", {"query": "旅行"})
+    session.mode = ConversationMode.RECORD
+    session.refresh()
+    assert "recall" not in session.specs
+    assert list_memory_facts(session.deps.instance_path) == before

@@ -3426,3 +3426,21 @@ and restarting Companion. The previous 1.43.0 wheel and private instance
 backup are retained. The 1.44.0 wheel SHA-256 is
 `09b1983ee302be3326a910cff2baa6593dd9ec73ea6a3c2ee1801ec322c36737`.
 The shared SDK and daemon remain 1.13.0.
+
+## D-057 — A wake greeting and faster conversational replies (2026-12-21)
+
+The owner requested restoration of Reachy's voice, humor, greeting and prompt feedback with video. Companion 1.45.0 makes a single exception to D-055 for a short generic developer-requested greeting on first Live connection per visit. No face check, tool authority or follow-up window accompanies it. Each request still requires direct address. Keep D-056 video and idle controls.
+
+Refresh first-answer timing on new fragments of a named question independently of action permissions. Allow natural short pauses. Keep medium speech eagerness after the [paired conversation audit](docs/live-tests.md). Preserve the 95% mixer, add 3 dB to quiet Live speech with soft limiting and keep VoiceFX bypass. Load bounded, matching global facts on demand. The [initial investigation](docs/plans/2026-12-21-reachy-character-rca.md) covers the preceding build.
+
+Installed wheel SHA-256 `572621bea061a37e8836957787505efe35851134cab57bb9a5eef4addd504b3a`. The verified 1.44.0 wheel and private instance and legacy backups remain under `~/.local/state/reachy-companion/release-145-JfCjHdVZ/` on the robot. The instance and shared SDK were unchanged. The managed app was idle during installation and the synthetic trials released their sessions before handoff.
+
+## D-058 — Natural Solo conversation and idle greetings (2026-12-21)
+
+The owner wants a natural reply to a direct greeting, time to continue a question and protection from other people's conversations. Companion 1.46.0 amends D-055 for speech. The owner selected Solo for each new visit. The household instance uses `REALTIME_DEFAULT_MODE=one_on_one`, superseding the earlier household Group choice in D-029. The software default remains Group. Voice and UI switches affect the current visit only. In Group, a direct name alone can admit one idle acknowledgment. In Solo, GPT-Live follows the conversation and answers questions about shared video without a wake word. The camera preference, mute, five-minute timeout, once-per-visit greeting and Record behavior carry forward. No new voice identification or enrollment is involved.
+
+Use the [Live prompting guidance](https://developers.openai.com/api/docs/guides/live-prompting) for timing, interruptions and delegation. Live chooses the wording. Local speech detection lets Solo playback start before captions and keeps a new greeting from talking over a continuing question. A speech edge never clears playing audio. Retain a fresh named request for tools, cancellation and playback controls. A separate turn following a lone name can get a spoken answer without inheriting action privileges. Ignore ineligible delegations while a claimed job is running. Camera revocation remains available without a name.
+
+Smooth speech before the existing gain and peak limiter, using a gated loudness estimate with bounded correction. Keep the household mixer, microphone and stock effects unchanged. See the [on-device tests](docs/live-tests.md) and [rollback controls](docs/live.md).
+
+Installed wheel SHA-256 `4115aa0d8572ec9d9c48930d85f515cf78c5d31bb5934450fa6422b7e53176f4`. The verified 1.45.0 wheel and private instance and legacy backups are in `~/.local/state/reachy-companion/release-146-dF3OZmHb/`. Package-only update on SDK and daemon 1.13.0. The existing MediaPipe dependency warning is unchanged.

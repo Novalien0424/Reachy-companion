@@ -107,6 +107,9 @@ class ToolDependencies:
     # to search while it is set. Live on 1.37.0 mini played YouTube unasked 1/3.
     youtube_needs_consent: bool = False
 
+    # The same visit survives Live reconnects and settings-driven handler rebuilds.
+    live_started: bool = False
+
     def record_recognition(self, name: str) -> None:
         """Note that `name` is in front of the robot right now.
 

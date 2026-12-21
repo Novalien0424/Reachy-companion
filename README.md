@@ -12,10 +12,10 @@ What it does:
 - It knows who it is talking to, and remembers what they told it last time.
 - It plays music and the family's videos.
 - It controls the home.
-- Start every Live request with “Reachy”, “Richie” or 「瑞奇」, even in solo mode.
-  Say “Reachy, stop” to interrupt. Room conversation should leave accepted jobs running.
+- In Group, start with “Reachy”, “Richie” or 「瑞奇」. In Solo, chat and ask about
+  the shared video without repeating the name. Say “Reachy, stop” to cancel.
 
-> **Version 1.44.0** is installed on the household Wireless robot. Live is
+> **Version 1.46.0** is installed on the household Wireless robot. Live is
 > enabled there. Other installs keep the Realtime backend until configured.
 > The five in-room demos are still pending. See the [Live release notes](docs/live.md)
 > for tested behavior and limits on tools, interruption and face enrollment.
@@ -70,12 +70,17 @@ unavailable. See [Live controls and limits](docs/live.md) for details.
 
 ## Conversation modes
 
-Every Live request starts with a direct name, including during TV playback.
+The household robot wakes in Solo. Use Group when several people are talking.
+The spoken mode change lasts for the visit. In the standalone Live settings,
+**Return to group** and **Switch to solo** do the same thing.
+In either mode, include the name for tools, playback controls, mode changes and cancellation.
+If you call while Reachy is idle and pause, expect a short, spontaneous greeting.
+Speaking over a reply does not automatically clear the speaker or cancel work.
 
 | Mode | Say | What Reachy does |
 |---|---|---|
-| 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Starts here by default. Ignores nearby conversation. |
-| 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Keeps video active on the household robot. Still requires the name. |
+| 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Listens for a direct name on each request. |
+| 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Starts here on the household robot. Follows the conversation and shared video naturally. |
 | 紀錄模式 `record` | 「瑞奇，進入紀錄模式」 | Keeps room notes in memory. Say 「瑞奇，幫我總結」 for a summary. |
 
 - **紀錄模式 notes:** kept in memory only, never written to disk. They are
@@ -227,9 +232,10 @@ Settings live in `reachy_companion/.env`. Start from
 |---|---|
 | `OPENAI_API_KEY` | Required. |
 | `REACHY_LIVE_ENABLED` | Set to `true` for GPT-Live on Wireless. Set `LIVE_VOICE` independently. |
+| `LIVE_SPEECH_LEVELING` | Smooth volume differences across Live speech when VoiceFX and extra gain are on. Defaults to `true`. |
 | `REALTIME_MODEL` | Realtime fallback only. Default `gpt-realtime-2.1` (full tier). `gpt-realtime-2.1-mini` is the cheaper tier. |
 | `PERSONA_FILE` | Persona override, if not `persona.md` beside `.env`. |
-| `REALTIME_DEFAULT_MODE` | The boot mode: `group` (default), `one_on_one` or `record`. |
+| `REALTIME_DEFAULT_MODE` | `one_on_one` on the household robot. An unconfigured install uses `group`. Also accepts `record`. |
 | `REALTIME_VAD_TYPE` | Turn detection: `server_vad` (default) or `semantic_vad`. |
 | `REALTIME_VAD_SILENCE_DURATION_MS` | Silence before Reachy takes its turn. Default `1000`, so a Mandarin pause mid-sentence doesn't end the turn. |
 | `LIVE_CONTINUOUS_VIDEO` | Household setting `true`. Streams video to OpenAI in every unmuted Live mode while awake. Other installs default to a manual two-minute solo grant. |

@@ -9,6 +9,19 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.46.0] — 2026-12-21 · Solo conversation and more consistent speech
+
+- Start the household robot in Solo. Let GPT-Live answer conversation and shared-video questions without a wake word. Keep direct names for Group requests, tools, playback and cancellation.
+- When idle, answer a direct greeting in Reachy's own words. Let the caller finish if they continue. Keep accepted work running through unrelated speech.
+- Smooth loudness differences with a speech leveler before the peak limiter. Preserve the existing voice effects, mixer and startup sounds.
+- Count speech, caption, address and playback events without logging conversation text. See the [conversation audit](docs/live-tests.md).
+
+## [1.45.0] — 2026-12-21 · Live conversation and wake greeting
+
+- Restore a playful, generic wake greeting once per visit. Keep the fresh-name rule for every request and leave face recognition out of startup.
+- Keep long questions and short pauses from losing replies. Prompt for direct answers, personality and conversational callbacks. Load relevant saved facts on request and shorten backend tool descriptions.
+- Add 3 dB of Live speech gain with peak limiting when VoiceFX is enabled. Keep the system mixer and wake and sleep effects unchanged.
+
 ## [1.44.0] — 2026-12-21 · Camera while awake
 
 - Enable continuous video on the household robot in all Live modes. Preserve five-minute idle sleep and the name requirement for replies.

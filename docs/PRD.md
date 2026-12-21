@@ -41,12 +41,13 @@ and interruption history.
 - **Persona.** The persona is the operator's. It lives in `persona.md` on the
   robot and changes without a rebuild.
 - **Three ways of taking part,** switched by voice:
-  - **多人 (group, the start mode)** requires direct address for every request,
+  - **多人 (group)** requires direct address for every request,
     including follow-ups. Nearby conversation must leave ongoing work alone.
-  - **一對一 (one-on-one)** retains that rule and allows manual sharing on other installs.
-    An addressed stop can interrupt speech and cancel work. A cough, another
+  - **一對一 (one-on-one, household startup mode)** answers conversational turns and shared-video
+    questions without a name. GPT-Live follows the conversational partner,
+    ignores nearby conversations and responds to clear corrections.
+    Tool use and cancellation still require a direct name. A cough, another
     question or an unaddressed stop must leave accepted jobs running.
-
   - **紀錄模式 (record):** Reachy stays silent and keeps notes of everything
     said. 「瑞奇幫我總結」 reads back a summary, and leaving the mode wipes the
     notes.
@@ -79,7 +80,7 @@ and interruption history.
   after 120 seconds. The local settings page shows sharing state and controls.
 - **Faces.**
   - **Live recognition** requires pausing sharing and uses the local registry on an addressed request.
-    Live keeps enrollment and automatic greetings disabled.
+    Live keeps enrollment and automatic face-based greetings disabled.
 
   - **Privacy:** recognition runs on the robot, and recognition
     buffers and face signatures stay local. Shared video and requested
@@ -124,7 +125,7 @@ and interruption history.
 
 ### Look after itself
 
-- **Wake and sleep.** A touch on the antennas wakes it. 「睡覺吧」 gets a
+- **Wake and sleep.** A touch on the antennas wakes it. Live gives one brief, generic greeting per visit outside record mode, unless muted or disabled. The greeting grants no tool or follow-up permission. 「睡覺吧」 gets a
   goodbye; then Reachy lies down and the app stops.
 - **Install.** It installs as a managed app under the robot's own daemon. Each
   wake picks up the newest NAS video index.
@@ -170,9 +171,11 @@ capabilities are built and in daily use but not yet formally verified;
 - **Live voice and vision.** The household robot uses `gpt-live-1.2`
   with a fixed `gpt-6-luna` Responses backend for delegated work (D-051).
   The operator can select `gpt-realtime-2.1` for rollback.
-- **Conversation boundaries.** Companion checks direct address before speech
-  and delegation. GPT-Live controls timing within a reply. Accepted work has
-  a separate lifetime and local transport controls (D-055).
+- **Conversation boundaries.** In Group, Companion checks for a direct name
+  before ordinary replies. In Solo, Live decides when to answer. When idle,
+  acknowledge a caller who pauses and listen if they continue. Protect tool
+  use and cancellation separately in both modes (D-055, D-058). A request
+  to stop sharing video can always revoke consent.
 
 - **Movement runs without the model.** Tracking, idle motion and arbitration
   run on the official Reachy code. The model triggers expressions; it doesn't

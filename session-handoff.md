@@ -1,3 +1,18 @@
+# Session handoff — 2026-12-21 (1.46.0 installed)
+
+The Wireless robot has Companion 1.46.0, GPT-Live-1.2, Bailin, VoiceFX and
+speech leveling. Solo is the household startup setting. Use 「瑞奇，切到多人聊天模式」
+for a shared room and 「瑞奇，切到一對一聊天模式」 to return to Solo. An idle name
+call can get a brief model-generated acknowledgment. Keep a fresh name for
+actions and cancellation. Sharing still follows the existing household
+preference, with five-minute idle sleep and manual pause.
+
+See [the conversation audit](docs/live-tests.md), [controls](docs/live.md)
+and D-058. The robot passed isolated digital tests with synthetic voices,
+including a caller correction during a count. Missing or partial captions
+and occasional replies to the wrong person remain possible. Validate in
+the room with the owner. Keep earlier playback and YouTube checks open.
+
 # Session handoff — 2026-12-21 (1.44.0 installed)
 
 The household Wireless robot runs GPT-Live-1.2 with Bailin and VoiceFX.

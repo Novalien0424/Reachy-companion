@@ -1,0 +1,135 @@
+"""Short, Live-specific routing descriptions for the existing tool schemas.
+
+The Realtime registry keeps its original model-facing descriptions. Here the
+Live bridge has already filtered tools and actions according to local policy.
+Only description annotations change. Names and validation constraints come from
+the registry, including dynamic enums and numeric limits.
+"""
+
+from __future__ import annotations
+import copy
+from typing import Any
+
+
+_DESCRIPTIONS = {
+    "camera": (
+        "One explicitly requested still where the head points, without moving. Describe visible objects, clothing or "
+        "appearance. For a named direction use look_around; identity use face identify; TV content use nas/youtube results."
+    ),
+    "look_around": (
+        "Turn toward a named direction, then take one explicitly requested still. With no direction use camera; "
+        "movement alone use head turn; identity use face identify; TV content use nas/youtube results. "
+        "Claim the turn only if direction_requested matches, and describe only the returned picture."
+    ),
+    "play_emotion": (
+        "Short matching body reaction alongside normal speech for good news, jokes, surprise, sympathy or requested "
+        "emotion. For a requested dance use dance."
+    ),
+    "dance": (
+        "Requested dance: play (random if move omitted); reply normally before motion starts. Stop ends dance or "
+        "emotion motion immediately without preamble. Use play_emotion for brief reactions, music stop for playback."
+    ),
+    "head": (
+        "Turn briefly without capturing an image; face-following resumes automatically. Follow tracks the user's face "
+        "until stop_following. For directional sight use look_around; forward sight use camera. Claim a turn only when "
+        "direction_requested matches; never claim vision from head."
+    ),
+    "face": (
+        "Local face identify for identity questions. Returns recognized (name and facts), unknown, ambiguous, no_face, "
+        "too_far or unavailable, with no picture. Speak returned names/facts exactly; never guess an identity."
+    ),
+    "memory": (
+        "Across visits, quietly save one fact shared by the speaker (recognized person if known): ongoing plans first, "
+        "then preferences, hobbies and people. Reply naturally. Forget on request or when outdated; save the corrected "
+        "fact. Exclude temporary or sensitive facts (passwords, addresses, payment details, health diagnoses), or facts "
+        "about the speaker reported by others. Use face for faces."
+    ),
+    "home_control": (
+        "Switch an allowlisted Home Assistant device on/off by target. Turn-on may take 10s; brief lead-in. Off is quick. "
+        "For TV playback use youtube/nas; speaker playback use music."
+    ),
+    "music": (
+        "Play a song, artist or mood on the robot speaker with query; brief lead-in. Pause, resume and stop control both "
+        "speaker and TV even after failed play; act without preamble. Pause keeps position, resume continues, stop ends "
+        "playback (replaying starts over). TV video requests use youtube/nas. Do not use for quiet conversation."
+    ),
+    "set_conversation_mode": (
+        "Stay awake and change mode: one_on_one for natural conversation without a name, group for named replies, "
+        "record for silent notes and named summaries. Tools need direct address. Confirm briefly. "
+        "Use go_to_sleep to end the visit; no mode change for temporary quiet."
+    ),
+    "go_to_sleep": (
+        "Only for a clear request to end the visit, go off or sleep; not temporary quiet or mode changes. Call with no "
+        "other text before or alongside. On sleeping_soon use farewell_context for one goodbye, then stay quiet. "
+        "The body rests after playback."
+    ),
+    "youtube": (
+        "Search and play on the living-room TV for explicit YouTube, internet or public video (MV, trailer, show, how-to). "
+        "For family/place/trip/year/event video or 影片庫/NAS use nas first; after a NAS miss use YouTube only with consent. "
+        "Audio only and playback pause/stop use music."
+    ),
+    "nas": (
+        "Home video archive (影片庫/NAS) on the living-room TV. Search here first for family, place, trip, year or event "
+        "videos, even with source unspecified. play finds and plays a clip/trip; list only lists; skip plays next clip. "
+        "Search each new trip afresh in English. On no match, ask for consent before searching YouTube. Explicit public "
+        "video/YouTube uses youtube; audio and playback pause/stop use music."
+    ),
+    "draw_picture": (
+        "Generate a new AI image from the request and show it on the living-room TV. For videos or existing media use "
+        "youtube/nas."
+    ),
+    "drive": "List files in the user's configured Google Drive.",
+    "summarize_conversation": (
+        "In record mode, summarize this visit's running record for recap or meeting notes. Personal remembered facts "
+        "use memory; current view uses camera."
+    ),
+    "pollen_robotics_reachy_mini_search_tool__search_web": (
+        "Search the web for current facts (news, weather, prices, scores, events), even without an explicit search request. "
+        "Answer from returned titles, snippets and URLs. Brief lead-in in conversation language, then call. "
+        "Media playback uses music/youtube/nas; date/time uses get_time."
+    ),
+    "pollen_robotics_reachy_mini_time_tool__get_time": (
+        "Get current weekday, date and time locally or in a named place, optionally comparing two timezones. "
+        "Call directly without asking city or promising a check. Other current facts use search_web."
+    ),
+    "media_task": (
+        "Check pending picture/video/music preparation. Cancel ONLY on explicit caller cancellation or replacement, "
+        "never for conversation, friends talking, new questions or stopping speech. Device playback controls use music."
+    ),
+}
+
+_PARAMETER_DESCRIPTIONS = {
+    "look_around": {"direction": "Direction to look.", "question": "What to look for there."},
+    "dance": {"action": "play or immediate stop of dance/emotion motion."},
+    "head": {"action": "Turn once or control face-following.", "direction": "For turn."},
+    "memory": {"fact": "For save: one short third-person fact."},
+    "home_control": {"target": "Allowlisted device name."},
+    "music": {"action": "play requires query; pause/resume/stop affect speaker and TV."},
+    "set_conversation_mode": {"mode": "一對一聊天 / 多人聊天 / 紀錄模式, respectively."},
+    "youtube": {"query": "Title, artist, topic or channel to search."},
+    "nas": {
+        "action": "play 放影片; list 列出; skip 下一段.",
+        "path": "For play: exact clip path from earlier result.",
+        "top_folder": "For play: exact trip folder from earlier result.",
+        "place": "Place/trip in English.",
+        "keyword": "Match English word.",
+    },
+    "drive": {"action": "List cloud files."},
+    "pollen_robotics_reachy_mini_time_tool__get_time": {
+        "timezone": "IANA zone, e.g. Asia/Tokyo; empty means local.",
+        "compare_timezone": "Optional second IANA zone.",
+    },
+}
+
+
+def compact_tool(spec: dict[str, Any]) -> dict[str, Any]:
+    """Return a smaller Live tool spec without altering schema constraints."""
+    name = spec["name"]
+    result = copy.deepcopy(spec)
+    if name in _DESCRIPTIONS:
+        result["description"] = _DESCRIPTIONS[name]
+    properties = result.get("parameters", {}).get("properties", {})
+    for parameter, description in _PARAMETER_DESCRIPTIONS.get(name, {}).items():
+        if parameter in properties and "description" in properties[parameter]:
+            properties[parameter]["description"] = description
+    return result

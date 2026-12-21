@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from reachy_companion.memory import add_memory_fact
 from reachy_companion.live.behavior import LiveActionGuard, build_instructions, backend_instructions
 from reachy_companion.conversation_mode import ConversationMode
 
@@ -65,6 +66,44 @@ def test_plain_persona_and_default(tmp_path: Path) -> None:
     assert "冷面笑匠" in build_instructions(tmp_path, ConversationMode.ONE_ON_ONE, False)
 
 
+@pytest.mark.parametrize("mode", list(ConversationMode))
+def test_live_prompt_restores_expression_and_memory_on_demand(tmp_path: Path, mode: ConversationMode) -> None:
+    """Offer expression and relevant recall without loading saved facts into either prompt."""
+    add_memory_fact(tmp_path, "Synthetic private memory sentinel")
+    prompt = build_instructions(tmp_path, mode, False)
+    backend = backend_instructions()
+    assert "開口就講重點，省略無資訊的前導語和確認句" in prompt
+    assert "改口以新說法為準，自然接下去" in prompt
+    assert "語調、節奏、笑聲自然隨情緒變化" in prompt
+    assert "play_emotion 做肢體反應" in prompt
+    assert "需要時才委派 recall 查相關記憶" in prompt
+    assert "工具提供的近況自然接續，不猜身分或舊事" in prompt
+    assert "recall 只查相關的非個人舊話題" in backend
+    assert "Synthetic private memory sentinel" not in prompt + backend
+
+
+@pytest.mark.parametrize("mode", list(ConversationMode))
+def test_prompt_keeps_greeting_exception_inside_mode_policy(tmp_path: Path, mode: ConversationMode) -> None:
+    """A trusted startup greeting never grants room speech or tool authority."""
+    prompt = build_instructions(tmp_path, mode, True)
+    mode_rules = prompt[prompt.index("目前模式：") : prompt.index("## Delegation policy")]
+    if mode is ConversationMode.RECORD:
+        assert "安靜記錄，不問候" in mode_rules
+        assert "應一聲" not in mode_rules
+    else:
+        assert "僅可信的本機 developer 啟動指令明確要求時" in mode_rules
+        assert "非紀錄模式可說一次簡短俏皮的通用問候" in mode_rules
+        assert "不查資料、不認人、不呼叫工具、不授權後續" in mode_rules
+        assert "讓他知道你在聽" in mode_rules and "還有下文就安靜聽完" in mode_rules
+        assert "嗯，我在" not in prompt and "只聽到名字就等" not in prompt
+    if mode is ConversationMode.ONE_ON_ONE:
+        assert "不必叫名字" in mode_rules and "跟別人說話" in mode_rules
+        assert "每個新請求及追問都須直接叫你" not in prompt
+        assert "叫名後依新畫面" not in prompt
+    elif mode is ConversationMode.GROUP:
+        assert "每個新請求及追問都須直接叫你" in mode_rules
+
+
 def test_group_requires_address_and_waits_through_name_pause() -> None:
     """Accumulate split names and wait a bounded time for the request."""
     clock = Clock()
@@ -79,7 +118,8 @@ def test_group_requires_address_and_waits_through_name_pause() -> None:
     gate.finish_input()
     clock.advance(1.4)
     gate.input_delta("現在幾點", 4000, 5000)
-    assert gate.caller_authorized()
+    assert gate.speech_only
+    assert not gate.caller_authorized() and not gate.claim()
 
 
 @pytest.mark.parametrize("mode", [ConversationMode.GROUP, ConversationMode.ONE_ON_ONE])

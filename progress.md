@@ -5,7 +5,26 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.44.0 installed on Wireless, 2026-12-21.** Continuous camera sharing is
+**1.46.0 installed on Wireless, 2026-12-21.** The robot wakes in Solo.
+Say 「瑞奇，切到多人聊天模式」 for Group until the next visit.
+When idle, Live can acknowledge a greeting in its own words. In Solo, it
+handles conversation and live video without a name. Tools and cancellation
+still need a fresh name. The installed build passed a switch between modes,
+a paused name and question, a bystander's aside during a count and a
+same-speaker correction. Short speech and speaker attribution remain imperfect.
+Speech leveling reduced the difference between two test clips from 3.60
+to 1.33 dB. See [evidence](docs/live-tests.md), [controls](docs/live.md)
+and D-058.
+
+### 1.45.0, 21 December
+
+Restored the once-per-visit spoken greeting, the conversational persona,
+bounded memory recall, shorter tool descriptions and peak-safe speech gain.
+See D-057 and the [character audit](docs/plans/2026-12-21-reachy-character-rca.md).
+
+### 1.44.0, 21 December
+
+Continuous camera sharing is
 enabled in every mode during awake, unmuted Live visits. Five idle minutes
 trigger sleep. Both visual questions matched on-device brightness checks.
 See [test results](docs/live-tests.md), [controls](docs/live.md) and D-056.
@@ -146,6 +165,11 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Use `LIVE-1460-SOLO` to check the actual microphone and speaker in the room.
+Test both English name greetings, a paused question, a short name-free video
+follow-up in Solo and the difference between a caller correction and an aside.
+Compare volume from the usual seat. The owner chose Solo at startup.
 
 Run the remaining Live room checks with an idle, connected Cast receiver.
 Verify the exact video and its progress, pause, resume, stop and NAS skip.

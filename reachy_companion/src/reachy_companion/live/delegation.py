@@ -24,11 +24,13 @@ from collections.abc import Callable, Awaitable
 from jsonschema import Draft202012Validator
 
 from reachy_companion.hanova import settings
+from reachy_companion.memory import list_memory_facts
 from reachy_companion.toolboxes import CORE_TOOL_NAMES
 from reachy_companion.live.behavior import backend_instructions
 from reachy_companion.live.media_work import CONTROL_SPEC, MediaWork, media_request
 from reachy_companion.tools.core_tools import Tool, ToolDependencies, get_tools
 from reachy_companion.conversation_mode import ConversationMode
+from reachy_companion.live.tool_context import compact_tool
 
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,27 @@ _STILL_REQUEST = re.compile(
 _STILL_DENIAL = re.compile(r"不要|別拍|別看|不用拍|不用看|停止|\b(?:don't|do not|stop|never)\b", re.IGNORECASE)
 _MAX_STILL_AGE_S = 15.0
 _MAX_IMAGE_BASE64 = 2_000_000
+_RECALL_SPEC = {
+    "type": "function",
+    "name": "recall",
+    "description": "Find a prior shared fact only on a direct memory question. Use a specific phrase from that question.",
+    "parameters": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 48}},
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+    "strict": False,
+}
+_RECALL_INTENT = re.compile(
+    r"記得|记得|記不記|記住|記憶|记忆|上次|之前|以前|提過|說過|说过|remember|recall|last time|previously", re.I
+)
+
+
+def _recall(deps: ToolDependencies, query: str) -> dict[str, Any]:
+    # Global facts only. Never read the face registry, visit logs or per-person files.
+    matches = [f.text[:160] for f in list_memory_facts(deps.instance_path) if query in f.text.casefold()]
+    return {"shared_facts": matches[:2]}
 
 
 def _clock_result(args: dict[str, Any]) -> dict[str, Any]:
@@ -121,7 +144,7 @@ class LiveDelegation:
         self.recovered_skip = False
         self._event_ids: set[str] = set()
         self._uncertain_actions: set[tuple[str, str]] = set()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: dict[asyncio.Task[None], _Response] = {}
         self._execution_lock = asyncio.Lock()
         self._closed = False
         self._invalid_config = False
@@ -200,13 +223,15 @@ class LiveDelegation:
         specs = [spec for tool in get_tools().values() if (spec := self._available_spec(tool)) is not None]
         if any(s["name"] in {"nas", "music", "draw_picture", "youtube"} for s in specs):
             specs.append(copy.deepcopy(CONTROL_SPEC))
+        if any(spec["name"] == "memory" for spec in specs):
+            specs.append(copy.deepcopy(_RECALL_SPEC))
         self._advertised = {spec["name"] for spec in specs}
         return {
             "type": "responses",
             "responses": {
                 "model": "gpt-6-luna",
                 "instructions": backend_instructions(),
-                "tools": specs,
+                "tools": [compact_tool(spec) for spec in specs],
                 "tool_choice": "auto",
                 "parallel_tool_calls": False,
                 "max_output_tokens": 1024,
@@ -217,8 +242,12 @@ class LiveDelegation:
 
     @property
     def busy(self) -> bool:
-        """Whether backend work or local execution is outstanding."""
-        return self.media.busy or self._active is not None or any(not task.done() for task in self._tasks)
+        """Whether accepted backend work or local execution is outstanding."""
+        return (
+            self.media.busy
+            or (self._active is not None and self._active.authorized)
+            or any(response.authorized and not task.done() for task, response in self._tasks.items())
+        )
 
     async def recover_skip(self) -> None:
         """Use the same session media slot and registry for a missed named NAS skip."""
@@ -271,6 +300,20 @@ class LiveDelegation:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def _retire_rejection(self, active: _Response) -> None:
+        """Discard an unauthorized response without cancelling accepted work."""
+        self._active = None
+        current = asyncio.current_task()
+        for task, response in self._tasks.items():
+            if response.delegation_id == active.delegation_id and task is not current:
+                task.cancel()
+
+    def _end_response(self, active: _Response) -> None:
+        if active.authorized:
+            self.cancel(include_media=False)
+        else:
+            self._retire_rejection(active)
+
     def _observe_transcript(self, event: dict[str, Any]) -> None:
         delta = event.get("delta")
         if not isinstance(delta, str) or not delta:
@@ -320,17 +363,16 @@ class LiveDelegation:
             error = event.get("error", {})
             if isinstance(error, dict):
                 client_event_id = error.get("client_event_id")
-                if error.get("code") == "responses_validation_failed":
+                command_delegation = self._commands.get(client_event_id) if isinstance(client_event_id, str) else None
+                scoped_delegation = command_delegation or event.get("delegation_id")
+                if isinstance(scoped_delegation, str):
+                    if self._active is not None and scoped_delegation == self._active.delegation_id:
+                        self._end_response(self._active)
+                        logger.warning("Live Responses continuation command rejected")
+                elif error.get("code") == "responses_validation_failed":
                     self._invalid_config = True
                     self.cancel()
                     logger.warning("Live Responses configuration rejected")
-                elif (
-                    self._active is not None
-                    and isinstance(client_event_id, str)
-                    and self._commands.get(client_event_id) == self._active.delegation_id
-                ):
-                    self.cancel(include_media=False)
-                    logger.warning("Live Responses continuation command rejected")
             return
         if self._invalid_config:
             return
@@ -344,20 +386,26 @@ class LiveDelegation:
                 return
             if not isinstance(response_id, str) or response_id in self._responses:
                 return
-            # A new delegation owns the continuation channel. Previously
-            # submitted media belongs to the session, not to that channel.
-            if self._active is not None:
-                self._uncertain_actions.update(self._active.started_actions)
-            self._active = None
-            # Let an already submitted operation finish. _current prevents stale replies.
             self._delegations.add(delegation_id)
             self._responses.add(response_id)
+            authorized = self._allowed() and (self._claim is None or self._claim())
+            if self._active is not None:
+                if self._active.authorized:
+                    # Only an accepted named request can replace this response.
+                    # A rejection uses the same continuation channel, so sending
+                    # its outputs here would interfere with the accepted work.
+                    if not authorized:
+                        return
+                    self._uncertain_actions.update(self._active.started_actions)
+                else:
+                    self._retire_rejection(self._active)
+            # Let an already submitted operation finish. _current prevents stale replies.
             self._active = _Response(
                 delegation_id,
                 response_id,
                 self._mode(),
                 self._sharing(),
-                self._allowed() and (self._claim is None or self._claim()),
+                authorized,
                 request=self._request() if self._request else None,
                 youtube_needs_consent=self._deps.youtube_needs_consent,
             )
@@ -405,10 +453,10 @@ class LiveDelegation:
                 self._active = None
                 return
             task = asyncio.create_task(self._run_batch(active), name="live-tool-batch")
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._tasks[task] = active
+            task.add_done_callback(self._tasks.pop)
         elif nested_kind in {"response.failed", "response.incomplete", "response.cancelled", "error"}:
-            self.cancel(include_media=False)
+            self._end_response(active)
             logger.warning("Live backend response ended without completion")
 
     def _current(self, active: _Response) -> bool:
@@ -456,6 +504,27 @@ class LiveDelegation:
             elif control != {"action": "status"}:
                 return {"error": "Invalid media task command."}, None
             return self.media.status(), None
+        if name == "recall":
+            try:
+                lookup = json.loads(item.get("arguments", ""))
+            except (TypeError, ValueError):
+                lookup = None
+            if not Draft202012Validator(_RECALL_SPEC["parameters"]).is_valid(lookup):
+                return {"error": "Tool arguments do not match the permitted schema."}, None
+            query = lookup["query"].strip().casefold()
+            request = (active.request or "").casefold()
+            if (
+                active.mode is ConversationMode.RECORD
+                or not _RECALL_INTENT.search(request)
+                or len(query) < 2
+                or query not in request
+                or not any(ch.isalnum() for ch in query)
+                or _RECALL_INTENT.fullmatch(query)
+                or any(key == "recall" for key, _ in active.started_actions)
+            ):
+                return {"error": "Ask about a specific previous topic first."}, None
+            active.started_actions.add(("recall", query))
+            return await asyncio.to_thread(_recall, self._deps, query), None
         tool = get_tools().get(name)
         spec = self._available_spec(tool) if tool is not None else None
         if tool is None or spec is None:
@@ -598,5 +667,5 @@ class LiveDelegation:
             raise
         except Exception:
             if self._current(active):
-                self.cancel(include_media=False)
+                self._end_response(active)
             logger.warning("Live tool result could not be delivered; outcome may be uncertain")

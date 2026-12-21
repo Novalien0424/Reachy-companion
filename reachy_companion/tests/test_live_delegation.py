@@ -492,6 +492,11 @@ async def test_media_survives_friends_and_unrelated_delegations(monkeypatch):
     await fixture.call("head", "c2", "d2")
     await fixture.done("d2", "r2")
     assert not head.calls and fixture.bridge.media.busy
+    assert len(fixture.outputs()) == 1
+    # The original response still owns its continuation while the picture runs.
+    await fixture.response("response.created", response={"id": "r1-continued"})
+    await fixture.done(rid="r1-continued")
+    assert fixture.bridge.media.busy
     gate.input_delta("Richie, how is it going?", 4000, 4500)
     await fixture.start("d3", "r3")
     await fixture.call("media_task", "c3", "d3", '{"action":"status"}')
@@ -508,7 +513,7 @@ async def test_media_survives_friends_and_unrelated_delegations(monkeypatch):
     assert fixture.events[-1]["type"] == "session.commentary.append"
     assert "圖片" in fixture.events[-1]["content"]
     assert "private-test-image" not in str(fixture.events)
-    assert len(fixture.outputs()) == 4
+    assert len(fixture.outputs()) == 3
     await fixture.bridge.shutdown()
 
 
@@ -559,6 +564,91 @@ async def test_other_speech_cannot_revoke_accepted_request(monkeypatch):
     await fixture.call("head", "c2", "d2")
     await fixture.done("d2", "r2")
     assert len(tool.calls) == 1
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("speech", ["朋友，轉頭", "瑞奇"])
+async def test_unclaimed_delegation_cannot_replace_accepted_work(monkeypatch, speech):
+    """Unclaimed backend requests cannot supersede a running named request."""
+    gate = LiveActionGuard(ConversationMode.GROUP)
+    tool = FakeTool("head", wait=asyncio.Event())
+    fixture = Fixture(monkeypatch, tool)
+    fixture.bridge._claim = gate.claim
+    gate.input_delta("瑞奇，往左看", 0, 600)
+    await fixture.start()
+    await fixture.call("head")
+    await fixture.done()
+    gate.input_delta(speech, 2200, 3400)
+    await fixture.start("d2", "r2")
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    for kind in ("response.failed", "response.incomplete", "response.cancelled", "error"):
+        await fixture.response(kind, "d2")
+    await fixture.bridge.handle(
+        {"type": "error", "delegation_id": "d2", "error": {"code": "responses_validation_failed"}}
+    )
+    assert fixture.bridge.busy and tool.calls == [{}]
+    assert fixture.events == []
+
+    tool.wait.set()
+    await asyncio.gather(*fixture.bridge._tasks)
+    assert fixture.outputs() == [{"ok": True}]
+    assert fixture.events[0]["item"]["call_id"] == "c1"
+    await fixture.response("response.created", response={"id": "r3"})
+    await fixture.done(rid="r3")
+    assert not fixture.bridge.busy
+
+    gate.input_delta("瑞奇，往右看", 6000, 6800)
+    # Replaying the rejected event must not consume this fresh name grant.
+    await fixture.start("d2", "r2")
+    assert not fixture.bridge.busy
+    await fixture.start("d3", "r4")
+    await fixture.call("head", "c3", "d3")
+    await fixture.done("d3", "r4")
+    assert fixture.outputs() == [{"ok": True}, {"ok": True}]
+    assert len(tool.calls) == 2
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(monkeypatch):
+    """Idle calls can return an error and continue without an authorized reply."""
+    tool = FakeTool("head")
+    fixture = Fixture(monkeypatch, tool)
+    fixture.bridge._claim = MagicMock(return_value=False)
+    fixture.bridge._permit_reply = MagicMock()
+    await fixture.start()
+    assert not fixture.bridge.busy
+    sending = asyncio.Event()
+
+    async def delayed_send(event):
+        await sending.wait()
+        await fixture.send(event)
+
+    fixture.bridge._send = delayed_send
+    await fixture.call("head")
+    await fixture.done()
+    assert fixture.bridge._tasks and not fixture.bridge.busy
+    sending.set()
+    await asyncio.gather(*fixture.bridge._tasks)
+    assert not fixture.bridge.busy
+    assert len(fixture.outputs()) == 1 and "error" in fixture.outputs()[0]
+    assert fixture.events[-1]["type"] == "response.create"
+    fixture.bridge._permit_reply.assert_not_called()
+    assert not tool.calls
+
+    # Even a delayed rejection of the old continuation cannot stop new work.
+    rejected_command = fixture.events[-1]["event_id"]
+    fixture.bridge._claim.return_value = True
+    await fixture.start("d2", "r2")
+    await fixture.bridge.handle(
+        {"type": "error", "error": {"client_event_id": rejected_command, "code": "responses_validation_failed"}}
+    )
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    assert fixture.outputs()[-1] == {"ok": True}
+    assert tool.calls == [{}]
     await fixture.bridge.shutdown()
 
 
