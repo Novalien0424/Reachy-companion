@@ -98,10 +98,32 @@ def test_prompt_keeps_greeting_exception_inside_mode_policy(tmp_path: Path, mode
         assert "嗯，我在" not in prompt and "只聽到名字就等" not in prompt
     if mode is ConversationMode.ONE_ON_ONE:
         assert "不必叫名字" in mode_rules and "跟別人說話" in mode_rules
+        assert "瑞奇開頭" in mode_rules and "把名字和剛才的請求連著說完" in mode_rules
+        assert "影片庫有哪些只查不播" in prompt and "確認即將入睡才自然道別一句" in prompt
         assert "每個新請求及追問都須直接叫你" not in prompt
         assert "叫名後依新畫面" not in prompt
     elif mode is ConversationMode.GROUP:
         assert "每個新請求及追問都須直接叫你" in mode_rules
+
+
+@pytest.mark.parametrize("mode", [ConversationMode.ONE_ON_ONE, ConversationMode.GROUP])
+@pytest.mark.parametrize("name", ["瑞奇，", "Hey Richie, ", "Hello Richie, "])
+@pytest.mark.parametrize("request_text", ["進入睡眠模式", "幫我查一下家裡的影片庫有哪些影片"])
+def test_sleep_and_library_require_a_complete_fresh_address(mode, name, request_text) -> None:
+    """Neither a request alone nor a name supplied afterwards can authorize a tool."""
+    gate = LiveActionGuard(mode, clock=Clock())
+    gate.input_delta(request_text, 0, 950)
+    assert not gate.claim()
+    gate.finish_input()
+    gate.input_delta(name, 1800, 2500)
+    assert not gate.claim()
+    gate.finish_input()
+    gate.input_delta(request_text, 5000, 6100)
+    assert not gate.claim()
+    gate.finish_input()
+    gate.input_delta(name, 8000, 8550)
+    gate.input_delta(request_text, 8600, 9600)
+    assert gate.claim() and not gate.claim()
 
 
 def test_group_requires_address_and_waits_through_name_pause() -> None:

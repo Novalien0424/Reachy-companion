@@ -93,6 +93,17 @@ def _clock_result(args: dict[str, Any]) -> dict[str, Any]:
         return {"error": "Unknown time zone. Use an IANA name such as Asia/Taipei."}
 
 
+def _outcome(authorized: bool, result: dict[str, Any]) -> str:
+    """Distinguish admission, local results and pending work without logging content."""
+    if not authorized:
+        return "blocked"
+    if "error" in result or result.get("ok") is False:
+        return "error"
+    if result.get("status") in ("sleeping_soon", "in_progress", "queued", "already_submitted"):
+        return str(result["status"])
+    return "ok" if result.get("ok") is True else "returned"
+
+
 @dataclass
 class _Response:
     delegation_id: str
@@ -100,6 +111,7 @@ class _Response:
     mode: ConversationMode
     sharing: bool
     authorized: bool
+    missing_address: bool = False
     request: str | None = None
     youtube_needs_consent: bool = False
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -388,7 +400,15 @@ class LiveDelegation:
                 return
             self._delegations.add(delegation_id)
             self._responses.add(response_id)
-            authorized = self._allowed() and (self._claim is None or self._claim())
+            available = self._allowed()
+            authorized = available and (self._claim is None or self._claim())
+            request = self._request() if self._request else None
+            missing_address = available and not authorized and not request
+            logger.info(
+                "Live delegation mode=%s admission=%s",
+                self._mode().value,
+                "accepted" if authorized else "no_fresh_name" if missing_address else "blocked",
+            )
             if self._active is not None:
                 if self._active.authorized:
                     # Only an accepted named request can replace this response.
@@ -406,7 +426,8 @@ class LiveDelegation:
                 self._mode(),
                 self._sharing(),
                 authorized,
-                request=self._request() if self._request else None,
+                missing_address=missing_address,
+                request=request,
                 youtube_needs_consent=self._deps.youtube_needs_consent,
             )
             return
@@ -430,6 +451,7 @@ class LiveDelegation:
                     active.mode,
                     active.sharing,
                     active.authorized,
+                    missing_address=active.missing_address,
                     request=active.request,
                     youtube_needs_consent=active.youtube_needs_consent,
                     started_actions=active.started_actions,
@@ -486,6 +508,8 @@ class LiveDelegation:
 
     async def _invoke(self, active: _Response, item: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         name = item.get("name")
+        if active.missing_address:
+            return {"error": "未執行。需要在同一句開頭叫瑞奇並說出請求，不能補叫名字或自動重試。"}, None
         if not self._can_execute(active):
             return {"error": "Action is no longer permitted in the current turn."}, None
         if not isinstance(name, str) or name not in self._advertised:
@@ -535,6 +559,8 @@ class LiveDelegation:
             return {"error": "Tool arguments must be a JSON object."}, None
         if not isinstance(args, dict) or not Draft202012Validator(spec["parameters"]).is_valid(args):
             return {"error": "Tool arguments do not match the permitted schema."}, None
+        if name == "nas" and args.get("action") in ("list", "play", "skip"):
+            logger.info("Live NAS action=%s", args["action"])
         if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
             return {"status": "already_submitted", "instruction": "Do not retry this skip."}, None
         if name == "music" and args.get("action") == "stop" and active.request is not None:
@@ -609,7 +635,15 @@ class LiveDelegation:
                 for call in active.calls:
                     if not self._current(active):
                         return
+                    started = time.monotonic()
                     result, image = await self._invoke(active, call)
+                    name = call.get("name")
+                    logger.info(
+                        "Live tool name=%s result=%s elapsed_ms=%d",
+                        name if isinstance(name, str) and name in self._advertised else "unavailable",
+                        _outcome(active.authorized, result),
+                        (time.monotonic() - started) * 1000,
+                    )
                     if not self._current(active):
                         return
                     # Sleep intentionally closes microphone/turn permission
@@ -622,7 +656,7 @@ class LiveDelegation:
                         and result.get("ok") is True
                         and result.get("mode") == self._mode().value
                     )
-                    if not sleeping and not mode_switched and not self._can_execute(active):
+                    if active.authorized and not sleeping and not mode_switched and not self._can_execute(active):
                         result, image = (
                             {"error": "Action permission changed; previous outcome may be uncertain."},
                             None,
@@ -663,6 +697,7 @@ class LiveDelegation:
                     if active.authorized and self._permit_reply is not None:
                         self._permit_reply()
                     await self._command(active, {"type": "response.create"})
+                    logger.info("Live tool continuation sent")
         except asyncio.CancelledError:
             raise
         except Exception:

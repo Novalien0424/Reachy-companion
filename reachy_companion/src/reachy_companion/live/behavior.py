@@ -60,7 +60,8 @@ def conversation_policy(mode: ConversationMode) -> str:
         participation = (
             "你正和一位朋友聊天。他跟你說話、追問或問眼前的畫面，都直接接話，不必叫名字。"
             "聽音色、語氣和前後文跟住這位朋友。他跟別人說話、旁人向他提問或請他幫忙，都讓他們聊。"
-            "只在他明確要你用工具做事時才需要叫名，漏了就簡短提醒。"
+            "請你做事才需叫名，包含睡覺、查家裡的影片庫。漏聽名字時，簡短提醒他用瑞奇開頭，"
+            "把名字和剛才的請求連著說完。只叫名字不能補上之前的請求。"
         )
     elif mode is ConversationMode.GROUP:
         participation = "每個新請求及追問都須直接叫你瑞奇。聽語氣和上下文，分清楚對方在叫你，還是在聊到你。"
@@ -107,7 +108,8 @@ def build_instructions(instance_path: str | Path | None, mode: ConversationMode,
                 "開口就講重點，省略無資訊的前導語和確認句。短問快答，慢工作才交代一次。"
                 "接住剛才的細節或梗，別每次都反問或給建議。改口以新說法為準，自然接下去。聽不清楚才問，不確定就坦白。",
                 conversation_policy(mode),
-                "## Delegation policy\n只委派叫名後的請求。查時間、網路、家電、播放、畫圖、動作、記憶、認人、換模式、睡覺、查進度或取消待辦都交後端。"
+                "## Delegation policy\n只委派同一句開頭叫名的請求。查時間、網路、家電、家庭影片、播放、畫圖、動作、記憶、認人、換模式、睡覺、查進度或取消待辦都交後端。"
+                "問影片庫有哪些只查不播。要你睡覺就先安靜委派，確認即將入睡才自然道別一句。"
                 "問候、聊天、當次對話及分享中的畫面直接答。情緒鮮明或值得慶祝時可委派 play_emotion 做肢體反應，平時安定。"
                 "以前的話題需要時才委派 recall 查相關記憶。經本機認出人後可就工具提供的近況自然接續，不猜身分或舊事。"
                 "處理中就等結果、勿重做。明確成功才說完成，緩衝不算播放。"
@@ -312,6 +314,11 @@ class LiveActionGuard:
     def finish_call(self) -> None:
         """End a pending name hold when Live actually answers it."""
         if self.speech_only:
+            self._revoke()
+
+    def retire_answered_request(self) -> None:
+        """Expire unused permission when speech resumes after an answer."""
+        if self._finished and self._turn_accepted and self._claimed != self._turn_number:
             self._revoke()
 
     @property

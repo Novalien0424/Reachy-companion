@@ -88,7 +88,7 @@ class PlayNasVideo(Tool):
             )
         if not matches:
             deps.youtube_needs_consent = True  # D-047: YouTube waits for the user's yes
-            return nas.search_miss(index, words)
+            return nas.search_miss(index, words, for_playback=True)
 
         ready = [video for video in matches if video.get("cast_ready")]
         if not ready:

@@ -9,6 +9,12 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.46.1] — 2026-12-21 · Spoken commands and sleep
+
+- Keep actions name-protected. In Solo, explain how to repeat a request when the name is missing. Expire unused permission after a completed answer when a new speaker starts.
+- Keep a goodbye that starts before the tool result. Allow four seconds for silent responses and up to ten for actual speech to drain before the usual sleep sequence.
+- Separate library inquiries from playback suggestions. Record command outcomes and timing without saving conversation text.
+
 ## [1.46.0] — 2026-12-21 · Solo conversation and more consistent speech
 
 - Start the household robot in Solo. Let GPT-Live answer conversation and shared-video questions without a wake word. Keep direct names for Group requests, tools, playback and cancellation.

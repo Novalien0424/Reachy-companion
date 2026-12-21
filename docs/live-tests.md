@@ -1,5 +1,38 @@
 # Reachy Mini Live tests
 
+## 21 December 2026, version 1.46.1
+
+The previous managed visit lasted 238 seconds. The log showed 23 local
+speech starts, 14 caption turns, one accepted named request, no NAS call
+and one sleep call. These counts measure different events. The log has
+no words to replay. The robot waited 10.08 seconds after accepting sleep
+before starting the pose. The daemon later confirmed it was asleep.
+
+In a separate replay on 1.46.0, Live twice heard the full unnamed sleep
+request and asked for the name. Another trial lost the opening words of
+a named request. A regression test also showed how a queued interrupt
+could silence an accepted goodbye. The log cannot identify which words
+were missed or whether the speaker played a goodbye in the original visit.
+
+### Installed 1.46.1 checks
+
+On Wireless, GPT-Live received synthetic speech and video with an isolated
+test catalogue and simulated outputs. Digital audio began 1.27 seconds
+after an unnamed sleep request, explaining how to repeat it. A named NAS
+inquiry invoked `list` and reported both test folders and their counts.
+Its first spoken response took 1.75 seconds. The named sleep request
+produced speech after 1.89 seconds and reached the simulated finalizer
+once after 4.57 seconds. No speaker clear interrupted that response.
+Separately, the actual local NAS overview and filtered search took 76 ms
+each after the home check. Nothing was cast.
+
+Development trials also covered a bystander, an explicit request to stay
+awake, a question about sleep, English calls and Group. One named library
+question lost its opening words. One aside got a spoken reminder after
+the other person's name went missing. Neither started a tool. Verify in
+the room with [these commands](live.md). Check playback, speech level
+and the final pose separately.
+
 ## 21 December 2026, version 1.46.0
 
 **The household robot wakes in Solo. Switch to Group for a shared room.**

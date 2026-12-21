@@ -3448,3 +3448,9 @@ Installed wheel SHA-256 `4115aa0d8572ec9d9c48930d85f515cf78c5d31bb5934450fa6422b
 ## D-059 — One conversation guide across coding assistants (2026-12-21)
 
 Use [AGENTS.md](AGENTS.md) and the [shared voice skill](.agents/skills/reachy-companion-voice/SKILL.md). Load Realtime details only for the fallback backend. For GPT-Live, check what the actual session sends, including delegated instructions and tools. An offline test compares startup settings before and after filling unused memory and profile sections in all three modes. Report serialized bytes separately from tokens. Use synthetic voice trials and observable device results to check behavior.
+
+## D-060 — Keep commands name-protected and shorten silent sleep waits (2026-12-21)
+
+The owner kept direct address for all tools, including sleep and read-only family video inquiries. In Solo, let Live explain how to say the name and request together. Maintain D-058 for chat and D-056 for camera controls. Keep the goodbye through microphone shutdown, allow four seconds for the first audio and ten seconds total for speech and drain. The SDK still owns the sleep movement.
+
+Companion 1.46.1 installed on Wireless. Wheel SHA-256 `2c0a22a8cf111955105e8f064e6641ab6785446879469868c65fbcaec8df0cec`. The 1.46.0 rollback wheel and private backups remain in `~/.local/state/reachy-companion/release-1461-0o9x8RR1/`. Instance data, daemon and SDK 1.13.0 stayed unchanged. See the [command audit](docs/live-tests.md). The [status helper](.agents/skills/reachy-mini-status/SKILL.md) returns bounded event evidence without speech content.

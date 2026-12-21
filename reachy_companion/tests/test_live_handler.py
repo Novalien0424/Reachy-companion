@@ -565,6 +565,33 @@ async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_con
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["group", "solo"])
+async def test_uncaptioned_followup_cannot_use_a_previous_answered_name(live_conversation, mode, caplog):
+    """A new voice after a completed answer needs its own name before any work can start."""
+    h, clock, caption = live_conversation
+    caplog.set_level("INFO")
+    await h.set_conversation_mode(mode)
+    h.on_local_speech(True)
+    await caption("瑞奇，這是什麼顏色")
+    h.on_local_speech(False)
+    h.player.feed.side_effect = lambda _: setattr(h.player, "speaking", True)
+    clock.now += 1
+    h._audio(b"red")
+    clock.now += 1
+    h._flush_text()
+    h.player.speaking = False
+    h.on_local_speech(True)
+    h.on_local_speech(False)
+    assert not h.guard.claim()
+    h.tools.cancel.assert_not_called()
+    h.player.reset.assert_not_called()
+    assert "caption_turn=1 named=True" in caplog.text
+    assert "瑞奇" not in caplog.text and "顏色" not in caplog.text
+    await caption("瑞奇，進入睡眠模式", 5500)
+    assert h.guard.claim()
+
+
+@pytest.mark.asyncio
 async def test_solo_does_not_grant_tools_or_playback_controls(live_conversation, monkeypatch):
     """Switch to name-only speech during media and keep a fresh name for cancellation."""
     h, _, caption = live_conversation

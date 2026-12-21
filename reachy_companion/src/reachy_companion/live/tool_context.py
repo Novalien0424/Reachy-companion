@@ -69,10 +69,10 @@ _DESCRIPTIONS = {
         "Audio only and playback pause/stop use music."
     ),
     "nas": (
-        "Home video archive (影片庫/NAS) on the living-room TV. Search here first for family, place, trip, year or event "
-        "videos, even with source unspecified. play finds and plays a clip/trip; list only lists; skip plays next clip. "
-        "Search each new trip afresh in English. On no match, ask for consent before searching YouTube. Explicit public "
-        "video/YouTube uses youtube; audio and playback pause/stop use music."
+        "Home archive (影片庫/NAS). Search here first for family, place, trip, year or event videos. "
+        "For an inquiry use list without playback. Only on request, play finds and plays on TV or skip advances. "
+        "Search each trip afresh in English. On no match, ask for consent before searching YouTube. "
+        "Public video uses youtube; audio and playback pause/stop use music."
     ),
     "draw_picture": (
         "Generate a new AI image from the request and show it on the living-room TV. For videos or existing media use "

@@ -473,7 +473,7 @@ ASK_YOUTUBE = "家裡的影片庫沒有找到這個影片，要我到 YouTube �
 _HAN = re.compile(r"[㐀-鿿豈-﫿]")
 
 
-def search_miss(index: Dict[str, Any], words: List[Any]) -> Dict[str, Any]:
+def search_miss(index: Dict[str, Any], words: List[Any], *, for_playback: bool) -> Dict[str, Any]:
     """Answer a search that matched nothing (2026-10-30, live).
 
     The catalogue is in English. A miss on Chinese search words is a
@@ -492,11 +492,12 @@ def search_miss(index: Dict[str, Any], words: List[Any]) -> Dict[str, Any]:
     # D-046/D-047: a place alone comes here first, so a miss is common, and the
     # user decides whether YouTube is next. The question is a named field, asked
     # first; on 1.37.0 a conditional error got it asked 1/3 live.
+    alternative = "play that instead." if for_playback else "describe that match without playing anything."
     return {
         "ok": False,
         "error": "nothing in the 影片庫 fits: ask the user the ask_user question and wait for the answer; "
         "YouTube is searched only after they say yes. Only if a trip in all_trips is plainly the one meant, "
-        "play that instead.",
+        f"{alternative}",
         "ask_user": ASK_YOUTUBE,
         "all_trips": summarize_folders(index),
     }

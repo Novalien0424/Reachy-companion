@@ -15,7 +15,7 @@ What it does:
 - In Group, start with “Reachy”, “Richie” or 「瑞奇」. In Solo, chat and ask about
   the shared video without repeating the name. Say “Reachy, stop” to cancel.
 
-> **Version 1.46.0** is installed on the household Wireless robot. Live is
+> **Version 1.46.1** is installed on the household Wireless robot. Live is
 > enabled there. Other installs keep the Realtime backend until configured.
 > The five in-room demos are still pending. See the [Live release notes](docs/live.md)
 > for tested behavior and limits on tools, interruption and face enrollment.
@@ -73,7 +73,7 @@ unavailable. See [Live controls and limits](docs/live.md) for details.
 The household robot wakes in Solo. Use Group when several people are talking.
 The spoken mode change lasts for the visit. In the standalone Live settings,
 **Return to group** and **Switch to solo** do the same thing.
-In either mode, include the name for tools, playback controls, mode changes and cancellation.
+In either mode, start the same sentence with the name for tools, playback controls, mode changes and cancellation.
 If you call while Reachy is idle and pause, expect a short, spontaneous greeting.
 Speaking over a reply does not automatically clear the speaker or cancel work.
 

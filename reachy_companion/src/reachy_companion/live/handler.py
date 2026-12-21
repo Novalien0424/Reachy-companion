@@ -41,6 +41,8 @@ VOICES = (
 VIDEO_SECONDS = 120
 _FIRST_REPLY_SECONDS = 7.0
 _CONTINUATION_SECONDS = 1.8
+_SLEEP_FIRST_AUDIO_S = 4.0
+_SLEEP_FAREWELL_WAIT_S = 10.0
 _WAKE_GREETING = (
     "現在用台灣國語，像見到老朋友一樣，主動來句簡短俏皮的招呼，然後聽對方說。"
     "每次自然發揮，不提時間、名字、現場或使用工具。"
@@ -130,6 +132,9 @@ class LiveHandler(ConversationHandler):
         self._reply_turn = -1
         self._voice_final = False
         self._sleep_task: asyncio.Task[None] | None = None
+        self._sleep_quiesced = False
+        self._sleep_farewell_started_at: float | None = None
+        self._sleep_farewell_closed = False
         self._stop_playback: asyncio.Task[None] | None = None
         self._sent_audio = 0
         self._received_audio = 0
@@ -295,6 +300,11 @@ class LiveHandler(ConversationHandler):
 
     def _permit_reply(self) -> None:
         """Allow the next answer or a verified update to a named request."""
+        if self.deps.sleep_requested:
+            if self.tools and self.tools.farewell_requested and self._sleep_farewell_started_at is None:
+                self._interrupt()
+                self._sleep_farewell_started_at = self.player.last_voiced if self.player.speaking else time.monotonic()
+            return
         self._reply_turn = self.guard.turn_number
         self._conversation_until = self._first_audio_at = self._last_fragment_at = 0.0
         self._greeting_until = 0.0
@@ -313,6 +323,14 @@ class LiveHandler(ConversationHandler):
 
     def _may_speak(self) -> bool:
         now = time.monotonic()
+        if self.deps.sleep_requested:
+            started = self._sleep_farewell_started_at
+            return (
+                not self._muted
+                and started is not None
+                and not self._sleep_farewell_closed
+                and now < started + _SLEEP_FAREWELL_WAIT_S
+            )
         return (
             self.player.speaking
             or now < self._reply_until
@@ -337,6 +355,12 @@ class LiveHandler(ConversationHandler):
                     now = time.monotonic()
                     if not already_speaking:
                         self._spoken += 1
+                        logger.info(
+                            "Live speech start=%d vad_starts=%d caption_turn=%d",
+                            self._spoken,
+                            self._voice_edges,
+                            self.guard.turn_number,
+                        )
                     if self._greeting_until:
                         # One utterance only. The player owns the tail until it drains.
                         self._greeting_until = 0.0
@@ -433,6 +457,9 @@ class LiveHandler(ConversationHandler):
         self._local_speaking = speaking and not self._muted
         if self._local_speaking:
             self._voice_edges += 1
+            logger.info("Live local speech start=%d prior_caption_turn=%d", self._voice_edges, self.guard.turn_number)
+            if self._first_audio_at and self._reply_turn == self.guard.turn_number and not self.player.speaking:
+                self.guard.retire_answered_request()
         if self.mode is ConversationMode.ONE_ON_ONE and (speaking or self._conversation_until):
             # A long question may have no captions. Count from its end too,
             # unless a stop, mute or mode change revoked this opportunity.
@@ -451,26 +478,46 @@ class LiveHandler(ConversationHandler):
             self.loop.call_soon_threadsafe(self._interrupt)
 
     def _interrupt(self) -> None:
+        if self.deps.sleep_requested and self._sleep_quiesced:
+            return
         self._reply_until = self._greeting_until = self._conversation_until = 0.0
         self.guard.finish_call()
         if self.deps.sleep_requested:
+            self._sleep_quiesced = True
+            self._local_speaking = False
             self._cut_video()
-        else:
-            self.player.reset()
+            if self._reply_turn == self.guard.turn_number and self._first_audio_at and self.player.speaking:
+                return
+        self.player.reset()
 
     async def wait_for_reply_finished(self) -> bool:
         """Wait for actual output and speaker drain, with a bounded farewell deadline."""
-        start = time.monotonic()
-        while time.monotonic() - start < 10:
-            if self.player.last_voiced >= start and time.monotonic() - self.player.last_voiced > 0.6:
-                if not self.player.speaking and not audio_drain.is_audible():
-                    return True
+        start = self._sleep_farewell_started_at
+        if start is None:
+            return False
+        while time.monotonic() - start < _SLEEP_FAREWELL_WAIT_S:
+            now = time.monotonic()
+            if self.player.last_voiced < start:
+                if now - start >= _SLEEP_FIRST_AUDIO_S and not self.player.speaking:
+                    return False
+            elif now - self.player.last_voiced > 0.6 and not self.player.speaking and not audio_drain.is_audible():
+                return True
+            if self._muted or not self._is_connected():
+                return False
             await asyncio.sleep(0.05)
         return False
 
     async def _finish_visit(self) -> None:
         self._cut_video()
-        await self.wait_for_reply_finished()
+        finished = await self.wait_for_reply_finished()
+        self._sleep_farewell_closed = True
+        start = self._sleep_farewell_started_at
+        logger.info(
+            "Live farewell voiced=%s drained=%s wait_ms=%d",
+            start is not None and self.player.last_voiced >= start,
+            finished,
+            (time.monotonic() - start) * 1000 if start is not None else 0,
+        )
         if self.deps.go_to_sleep is not None:
             await asyncio.to_thread(self.deps.go_to_sleep)
         self._stop.set()
@@ -544,6 +591,13 @@ class LiveHandler(ConversationHandler):
             elif self.guard.caller_authorized():
                 record_transcript(self.deps, speaker, text)
             if speaker == "user":
+                logger.info(
+                    "Live input mode=%s vad_starts=%d caption_turn=%d named=%s",
+                    self.mode.value,
+                    self._voice_edges,
+                    self.guard.turn_number,
+                    self.guard.caller_authorized(),
+                )
                 self.guard.finish_input()
                 if not self.player.speaking and not self.guard.caller_authorized():
                     music_hooks.on_turn_without_response(self.deps)
@@ -552,6 +606,8 @@ class LiveHandler(ConversationHandler):
         kind = event.get("type")
         if kind in ("session.input_transcript.delta", "session.output_transcript.delta"):
             user = kind == "session.input_transcript.delta"
+            if user and self.deps.sleep_requested:
+                return
             role = "user" if user else "assistant"
             text = event["delta"]
             if user:
@@ -598,6 +654,11 @@ class LiveHandler(ConversationHandler):
             self._texts[role] = (self._texts.get(role, "") + text)[-8192:]
             self._emit_transcript(role, self._texts[role], False)
         elif kind == "session.delegation.created":
+            logger.info(
+                "Live action request vad_starts=%d caption_turn=%d",
+                self._voice_edges,
+                self.guard.turn_number,
+            )
             # A late fragment of the original request cannot release a NAS miss.
             if (
                 self.deps.youtube_needs_consent
@@ -720,6 +781,8 @@ class LiveHandler(ConversationHandler):
         finally:
             self._cut_video()
             self._ready = False
+            if tools.farewell_requested and self._sleep_task is None:
+                self._sleep_task = asyncio.create_task(self._finish_visit())
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
             self._flush_text()

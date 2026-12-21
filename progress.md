@@ -9,7 +9,12 @@ The [shared voice guide](.agents/skills/reachy-companion-voice/SKILL.md) and
 `tests/test_live_tool_context.py` cover the assembled Live session, including
 delegation and the cost of unused context. See D-059.
 
-**1.46.0 installed on Wireless, 2026-12-21.** The robot wakes in Solo.
+**1.46.1 installed on Wireless, 2026-12-21.** Check a named NAS listing,
+then sleep. See [the command checks](docs/live-tests.md) and D-060.
+
+### 1.46.0, 21 December
+
+The robot wakes in Solo.
 Say 「瑞奇，切到多人聊天模式」 for Group until the next visit.
 When idle, Live can acknowledge a greeting in its own words. In Solo, it
 handles conversation and live video without a name. Tools and cancellation
@@ -169,6 +174,9 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Validate `LIVE-1461-COMMANDS` with a real speaker. Check the latest visit with
+`python3 .agents/skills/reachy-mini-status/scripts/status.py --last-live`.
 
 Use `LIVE-1460-SOLO` to check the actual microphone and speaker in the room.
 Test both English name greetings, a paused question, a short name-free video

@@ -612,8 +612,9 @@ async def test_unclaimed_delegation_cannot_replace_accepted_work(monkeypatch, sp
 
 
 @pytest.mark.asyncio
-async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(monkeypatch):
+async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(monkeypatch, caplog):
     """Idle calls can return an error and continue without an authorized reply."""
+    caplog.set_level("INFO")
     tool = FakeTool("head")
     fixture = Fixture(monkeypatch, tool)
     fixture.bridge._claim = MagicMock(return_value=False)
@@ -634,6 +635,8 @@ async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(mo
     await asyncio.gather(*fixture.bridge._tasks)
     assert not fixture.bridge.busy
     assert len(fixture.outputs()) == 1 and "error" in fixture.outputs()[0]
+    assert "未執行" in fixture.outputs()[0]["error"] and "同一句開頭" in fixture.outputs()[0]["error"]
+    assert "admission=no_fresh_name" in caplog.text and "name=head result=blocked" in caplog.text
     assert fixture.events[-1]["type"] == "response.create"
     fixture.bridge._permit_reply.assert_not_called()
     assert not tool.calls
@@ -649,6 +652,25 @@ async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(mo
     await fixture.done("d2", "r2")
     assert fixture.outputs()[-1] == {"ok": True}
     assert tool.calls == [{}]
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_keep_model_input_and_tool_output_private(monkeypatch, caplog):
+    """Log coarse outcomes only, even for arbitrary IDs, names, errors and arguments."""
+    caplog.set_level("INFO")
+    head = FakeTool("head", result={"ok": False, "error": "private-error", "status": "private-status"})
+    fixture = Fixture(monkeypatch, head)
+    await fixture.start()
+    await fixture.call("head", call_id="private-id", arguments='{"question":"private-request"}')
+    await fixture.call("private-name", call_id="second-id")
+    await fixture.done()
+    assert head.calls == [{"question": "private-request"}]
+    assert "admission=accepted" in caplog.text
+    assert "name=head result=error" in caplog.text
+    assert "name=unavailable result=error" in caplog.text
+    assert "Live tool continuation sent" in caplog.text
+    assert "private-" not in caplog.text
     await fixture.bridge.shutdown()
 
 

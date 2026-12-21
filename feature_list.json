@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "LIVE-1461-COMMANDS",
+      "behavior": "Ask for a complete named command in Solo. Keep library inquiries separate from playback and let the goodbye finish before sleep.",
+      "verification": "Compare a named request, a missed name, a side conversation and a delayed or absent farewell. Check the NAS list, speech, app stop and final pose separately.",
+      "state": "dev-verified",
+      "evidence": "1.46.1 installed on Wireless. Synthetic voice reached the correct lookup and one simulated sleep. The actual index passed two read-only checks. See docs/live-tests.md and D-060.",
+      "next": "Verify the physical microphone, goodbye and sleep pose on the updated build. Use the status helper with --last-live."
+    },
+    {
       "id": "LIVE-1460-SOLO",
       "behavior": "Acknowledge an idle direct call naturally. Follow name-free conversation and live video in Solo while keeping actions and cancellation tied to a fresh name.",
       "verification": "Exercise both name greetings, a continuing question, a side conversation, a correction, a busy tool, video changes, speech level and mode changes.",

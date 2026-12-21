@@ -78,7 +78,7 @@ class NasVideoQuery(Tool):
         )
         if not matches:
             deps.youtube_needs_consent = True  # D-047: YouTube waits for the user's yes
-            return nas.search_miss(index, [filters["place"], filters["keyword"]])
+            return nas.search_miss(index, [filters["place"], filters["keyword"]], for_playback=False)
         # Every matching trip, even when the clips are capped (2026-10-29).
         trips = nas.trip_summary(matches)
         result: dict[str, Any] = {"ok": True, "count": len(matches), "trips": trips}

@@ -1,6 +1,6 @@
 # GPT-Live on Reachy Mini
 
-The household Wireless robot runs Companion 1.46.0 with `gpt-live-1.2`. The robot's existing project API key authenticated both Live and delegated Responses calls. The Mac only forwards the settings page. It needs neither an OpenAI key nor permission to use its own camera or microphone.
+The household Wireless robot runs Companion 1.46.1 with `gpt-live-1.2`. The robot's existing project API key authenticated both Live and delegated Responses calls. The Mac only forwards the settings page. It needs neither an OpenAI key nor permission to use its own camera or microphone.
 
 ## Talk and share
 
@@ -13,6 +13,8 @@ The household robot has `LIVE_CONTINUOUS_VIDEO=true`. When Reachy wakes and Live
 | **Record** | Everyone has agreed to a room summary. | Reachy listens quietly. Use a name for a summary, mode change or sleep. |
 
 Mode changes last for the current visit, including reconnects. The next fresh wake starts in Solo. The buttons appear on the standalone local settings page while Live is connected.
+
+Say the name and command together. Try 「瑞奇，幫我查一下家裡的 NAS 有哪些影片，只查不播」 and wait for the answer. End the visit with 「瑞奇，進入睡眠模式」. If Solo asks for a name, repeat the full request. An earlier greeting or a name on its own cannot authorize a command.
 
 1. Wake Reachy or start **Reachy Companion**. Try 「瑞奇，我手上的紙現在是哪一面？」. GPT-Live samples the video and may miss quick changes or small text.
 2. Run `python3 scripts/live_settings.py` on this Mac. Keep the terminal open to see [local settings](http://127.0.0.1:17860) over SSH. The status indicator uses outgoing frame and packet counts. Closing the browser leaves sharing unchanged.

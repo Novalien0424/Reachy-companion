@@ -174,7 +174,8 @@ capabilities are built and in daily use but not yet formally verified;
 - **Conversation boundaries.** In Group, Companion checks for a direct name
   before ordinary replies. In Solo, Live decides when to answer. When idle,
   acknowledge a caller who pauses and listen if they continue. Protect tool
-  use and cancellation separately in both modes (D-055, D-058). A request
+  use and cancellation with a fresh name in the same request (D-060).
+  In Solo, explain how to repeat a command if the name was missed. A request
   to stop sharing video can always revoke consent.
 
 - **Movement runs without the model.** Tracking, idle motion and arbitration
