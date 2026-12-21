@@ -180,8 +180,8 @@ capabilities are built and in daily use but not yet formally verified;
 - **Movement runs without the model.** Tracking, idle motion and arbitration
   run on the official Reachy code. The model triggers expressions; it doesn't
   steer motors.
-- **Reuse first.** The official SDK and Conversation App come before new code
-  (`CLAUDE.md` § Reuse First). This keeps the diff against upstream small.
+- **Reuse first.** Check the [official SDK and Conversation App](../AGENTS.md#reuse-first)
+  before writing new hardware code. Keep the diff against upstream small.
 - **Irreversible actions need a yes in code.** Email and Drive trash get a
   read-back and the person's yes, within a short window. The confirmed call
   runs the action that was read back, not new arguments.

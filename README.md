@@ -139,7 +139,7 @@ defects:
 | `companion_backend/` | Mac-side FastAPI app for people, photos and facts, with guarded push and import to the robot |
 | `docs/` | The [PRD](docs/PRD.md), research notes (SDK, Conversation App, realtime API), plans, and the [adding-a-skill guide](docs/adding-a-skill.md) |
 | `scripts/` | Dev daemon and app runners (PowerShell), the asset preloader, an SDK smoke test, a voice audition tool |
-| `.claude/skills/` | Project skills: deploying to the robot, instructing the realtime model, reuse-first |
+| [`AGENTS.md`](AGENTS.md) | Project instructions and links to the shared skills in `.agents/skills/`. Claude entry points are in `.claude/skills/`. |
 | `reference/` | Read-only clones of the official Pollen repos (gitignored) |
 | `persona.md` | The version-controlled copy of the on-robot persona |
 | `CHANGELOG.md` | Release notes; versions map to on-robot installs |
@@ -193,8 +193,8 @@ REACHY_DAEMON_PORT=8001 .venv/bin/reachy-companion --ui
 On Windows, `scripts/dev_daemon.ps1` and `scripts/run_app_dev.ps1` do the
 same.
 
-**Tests**, from `reachy_companion/`: `.venv/bin/python -m pytest -q`, which
-gives 2287 passed and 31 skipped. The skips are 30 upstream tests that assume a
+**Tests**, from `reachy_companion/`: `.venv/bin/python -m pytest -q`, including
+the [Live checks](.agents/skills/reachy-companion-voice/SKILL.md). Expected skips cover upstream tests that assume a
 user-switchable profile (listed in `tests/conftest.py`), plus one SFace test
 when that model isn't cached. Lint with `.venv/bin/ruff check .`, and check
 types with `.venv/bin/mypy`.
@@ -204,24 +204,11 @@ tracking of a real person, or a properly lit camera scene.
 
 ## Deployment
 
-```sh
-bash .claude/skills/reachy-deploy/scripts/deploy.sh
-```
-
-The script builds the wheel, checks the robot's daemon version, backs up the
-instance state, installs in two steps, and verifies the install. The app is
-installed as a managed app under the robot's own daemon, and is started and
-stopped only through the daemon's API. The daemon itself changes only through
-its official updater, under a recorded authorization.
-
-Instance state lives outside the package, so a reinstall doesn't touch it:
-- the configuration;
-- the persona;
-- memory, people and faces.
-
-The full procedure, including live testing, is in
-[`.claude/skills/reachy-deploy/SKILL.md`](.claude/skills/reachy-deploy/SKILL.md).
-Robot connection details are read from a gitignored `.env`.
+Follow the [release procedure](.agents/skills/reachy-companion-release/SKILL.md)
+for the managed Wireless app. Check the current app and preserve active visits.
+Back up the external instance and verify the previous wheel before installing.
+The [status helper](.agents/skills/reachy-mini-status/SKILL.md) checks the
+installed sources independently of the saved settings and the running process.
 
 ## Configuration
 

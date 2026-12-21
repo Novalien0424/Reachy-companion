@@ -1,4 +1,4 @@
-"""Live description compaction keeps the registry's actual validation contract."""
+"""Live startup context measurements and tool validation contract."""
 
 from __future__ import annotations
 import copy
@@ -8,8 +8,15 @@ import pytest
 from test_live_skill_matrix import session  # noqa: F401
 
 from reachy_companion.live import delegation
+from reachy_companion.memory import MAX_FACTS, add_memory_fact, list_memory_facts
+from reachy_companion.live.handler import LiveHandler
+from reachy_companion.live.transport import MODEL
 from reachy_companion.conversation_mode import ConversationMode
 from reachy_companion.live.tool_context import compact_tool
+
+
+def _json_bytes(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def _without_descriptions(value):
@@ -33,12 +40,61 @@ async def test_real_live_tool_context_is_smaller_without_schema_changes(session,
             compacted = session.bridge.config()["responses"]["tools"]
             assert compacted == [compact_tool(spec) for spec in original]
             assert _without_descriptions(compacted) == _without_descriptions(original)
-            before = len(json.dumps(original, ensure_ascii=False, separators=(",", ":")).encode())
-            after = len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":")).encode())
+            before = _json_bytes(original)
+            after = _json_bytes(compacted)
             assert after < before
             if mode is ConversationMode.ONE_ON_ONE and not sharing:
                 assert after < before * 0.8
                 print(f"Full locked-profile Live tools: {before} -> {after} bytes")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", list(ConversationMode))
+async def test_live_startup_context_excludes_unused_history(session, monkeypatch, tmp_path, mode):  # noqa: F811
+    """Measure the full session and keep its startup independent of unused stored context."""
+    persona = tmp_path / "persona.md"
+    traits = "## Personality\n喜歡雙關語。\n"
+    persona.write_text(traits, encoding="utf-8")
+    monkeypatch.setenv("PERSONA_FILE", str(persona))
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", mode.value)
+    monkeypatch.setenv("LIVE_VOICE", "bailin")
+    monkeypatch.setenv("LIVE_SPEECH_EAGERNESS", "medium")
+    monkeypatch.setenv("LIVE_WAKE_GREETING", "true")
+    session.mode = mode
+    handler = LiveHandler(session.deps, instance_path=tmp_path)
+    handler.tools = session.bridge
+    assert handler.mode is mode
+    empty = await handler._settings()
+
+    for index in range(MAX_FACTS):
+        add_memory_fact(tmp_path, f"Synthetic prior fact {index}: " + "測試內容" * 60)
+    assert len(list_memory_facts(tmp_path)) == MAX_FACTS
+    persona.write_text(traits + "\n## Legacy procedures\n" + "Unused instruction.\n" * 500, encoding="utf-8")
+    startup = await handler._settings()
+    # Growing unrelated persisted context must leave the full startup payload unchanged.
+    unchanged = startup == empty
+    assert unchanged
+
+    assert startup["model"] == MODEL and startup["store"] is False
+    assert startup["audio"]["output"]["voice"] == "bailin"
+    assert "tools" not in startup and startup["delegation"]["type"] == "responses"
+    instructions = startup["instructions"]
+    backend = startup["delegation"]["responses"]
+    assert "喜歡雙關語" in instructions and "喜歡雙關語" not in backend["instructions"]
+    assert backend["model"] == "gpt-6-luna" and backend["include_input_audio"] is False
+    tools = backend["tools"]
+    names = {spec["name"] for spec in tools}
+    if mode is ConversationMode.RECORD:
+        assert "input" not in startup
+        assert names == {"set_conversation_mode", "summarize_conversation", "go_to_sleep"}
+    else:
+        assert "input" in startup
+        assert {"recall", "memory"} <= names and "summarize_conversation" not in names
+
+    print(
+        f"Live startup {mode.value}: session={_json_bytes(startup)} bytes, "
+        f"voice instructions={_json_bytes(instructions)} bytes, delegated tools={len(tools)} ({_json_bytes(tools)} bytes)"
+    )
 
 
 def test_compact_tool_keeps_sensitive_routing_rules_and_dynamic_schema():

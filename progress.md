@@ -5,6 +5,10 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+The [shared voice guide](.agents/skills/reachy-companion-voice/SKILL.md) and
+`tests/test_live_tool_context.py` cover the assembled Live session, including
+delegation and the cost of unused context. See D-059.
+
 **1.46.0 installed on Wireless, 2026-12-21.** The robot wakes in Solo.
 Say 「瑞奇，切到多人聊天模式」 for Group until the next visit.
 When idle, Live can acknowledge a greeting in its own words. In Solo, it

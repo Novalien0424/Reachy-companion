@@ -9,6 +9,8 @@ Keep release preparation local until the request includes deployment. Check the 
 
 For a live operation, use [the status helper](../reachy-mini-status/SKILL.md) to identify the physical target, current app, startup selection and previous package. The [daemon](https://huggingface.co/docs/reachy_mini/en/SDK/apps) owns the app slot. Preserve unrelated sessions and the original stopped/running state unless the requested outcome changes them.
 
+Leave an active household test alone. For a voice release, follow the [voice checks](../reachy-companion-voice/SKILL.md). Verify the installed handler loads the intended mode, persona and camera preference. The instance selects the startup mode independently of the package default and daemon startup app. Realtime text injection cannot verify a GPT-Live voice turn.
+
 ## App replacement
 
 - `DECISIONS.md` D-009 scopes installs to `/venvs/apps_venv`. Compare the wheel's SDK requirement with the actual daemon and shared SDK. If incompatible, report the conflict. A daemon change is a separate operation via the official updater. D-033 documented a one-time upgrade. [SDK 1.16's automatic refresh](https://github.com/pollen-robotics/reachy_mini/releases/tag/v1.16.0) targets the official Conversation App, a different distribution.

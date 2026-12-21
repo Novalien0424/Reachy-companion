@@ -7,6 +7,8 @@ description: Develop or debug Reachy Companion hardware integration, motion, tra
 
 Look for the capability in Pollen's SDK first, then its Conversation App. Keep adaptations in the fork. The gitignored `reference/reachy_mini` and `reference/reachy_mini_conversation_app` clones are read-only snapshots. Check their revisions before using them as evidence of current behavior. When absent or stale, use official tagged source.
 
+For the spoken greeting, voice level, conversational video or a missed sleep command, start with the [voice skill](../reachy-companion-voice/SKILL.md). Distinguish a generated greeting from the SDK's motion sounds. Confirm sleep with the pose or daemon evidence. An idle app slot alone is inconclusive.
+
 ## Find the owner
 
 Paths below are in `reachy_companion/src/reachy_companion/`.

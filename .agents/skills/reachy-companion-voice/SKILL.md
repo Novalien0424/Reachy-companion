@@ -1,38 +1,64 @@
 ---
 name: reachy-companion-voice
-description: Diagnose or change Reachy Companion's realtime turn-taking, barge-in, spoken persona, prompts and model-facing conversation tools.
+description: Diagnose or change Reachy's GPT-Live or Realtime conversation, spoken commands, persona, video replies, turn timing, speech volume and tool routing.
 ---
 
-# Reachy Companion voice and tools
+# Reachy conversation
 
-Work from `reachy_companion/`. Modules below live in `src/reachy_companion/`. Check the selected backend first. The household Wireless app sets `REACHY_LIVE_ENABLED=true`. Unconfigured installations use Realtime.
+Check the selected backend and instance settings. The household uses
+`REACHY_LIVE_ENABLED=true`. For the **Realtime fallback only**, use
+[these notes](references/realtime.md). Paths below start in
+`reachy_companion/src/reachy_companion/`.
 
-## GPT-Live on Wireless
+## GPT-Live
 
-Trace one visit through `live/handler.py`, the WebRTC peer in `live/transport.py`, the action guard in `live/behavior.py`, and the actual SDK speaker in `console.py`. D-055 requires a fresh direct name in every Live mode. Trace both local PCM admission and delegation admission. Live controls timing inside the answer. Ordinary room speech must leave accepted work running. Test direct stop, partial words, bystander speech, playback progress and delayed tool results. Check bounded short-command recovery in `live/control_recovery.py` with the existing local VAD. Avoid retaining household audio. Check quiet acknowledgements, corrections, real speaker drain and explicit operator controls separately. Compare a synthetic turn before and after the on-device effects and check clipping. Keep the VoiceFX filter in `live/playback.py` independent of the SDK's stock wake and sleep sounds.
+Follow OpenAI's [Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting).
+Describe the behavior and let Live choose the words. Keep **Backchannel
+policy**, **Interruption policy** and **Delegation policy** distinct.
+Fix intent mistakes with context, tool descriptions or results. Avoid
+phrase lists, canned greetings and a second intent router.
 
-Review mode changes, authorization at execution, the advertised tool schema and Responses continuations in `live/delegation.py`. Check the household continuous video setting across modes and reconnects. A manual camera stop lasts for the visit and mute suspends transmission. Video frames never extend the idle timer. Without continuous sharing the solo grant expires after 120 seconds or on reconnect. Use `../docs/live.md` for controls, limitations and the charge model. Run `.venv/bin/python -m pytest -q tests/test_live*.py` offline. Use physical SDK media for authorized hardware trials, bound time and spend, and retain only non-sensitive measurements.
+- Inspect `LiveHandler._settings()`, `live/behavior.py` and the instructions
+  appended on camera and mode changes. Keep Taiwan Mandarin, humor and
+  conversational callbacks. Give a fresh, brief welcome once per visit
+  when enabled and unmuted outside Record. A reconnect is the same visit.
+- Solo follows the conversational partner and shared video without a name.
+  Group requires direct address. Record listens quietly. Active TV, music
+  or a job can suppress ordinary Solo replies. Speaker cues can be misheard.
+  Check
+  [current permissions](../../../docs/live.md) before changing commands.
+  A name alone can get an idle acknowledgment. Let a continuing caller finish.
+  Distinguish a correction from a bystander's comment. Local speech detection
+  must never cancel playback or work. Preserve operator stop and camera revocation.
+- Keep ordinary chat and shared video on Live. Load relevant memory on request.
+  Check [delegation](https://developers.openai.com/api/docs/guides/live-delegation)
+  in `live/delegation.py` and the actual descriptions in `live/tool_context.py`.
+  Keep validation, permission, confirmation and duplicate protection in code.
+  Trace a call through its result and the spoken answer. A queued job can still fail.
+- Follow [session events](https://developers.openai.com/api/docs/guides/live-conversations)
+  in `live/transport.py` through captions, action admission, generated PCM,
+  `_conversation_allowed()`, `_may_speak()` and `console.py::LocalStream`.
+  Captions can be late, partial or absent. A transcript does
+  not establish playback. For volume, compare matched audio through
+  `live/playback.py` and `live/leveler.py` for loudness, peaks, clipped samples
+  and first output. SDK wake and sleep sounds have a separate path.
 
-## Realtime fallback
+## Verify
 
-The fallback event loop lives in `huggingface_realtime.py`.
+From `reachy_companion/`, run the affected checks. The second command reports
+serialized UTF-8 sizes for synthetic sessions. Compare like configurations
+and keep private prompts out of reports. Bytes and token counts differ.
 
-### A missed name, unexpected answer or interruption
+```sh
+.venv/bin/python -m pytest -q tests/test_live*.py
+.venv/bin/python -m pytest -q -s tests/test_live_tool_context.py
+node --test tests/live_camera_ui.test.mjs
+```
 
-Trace one input item from speech onset through transcription, gate decision, response creation and actual speaker drain. Use synthetic utterances in tests and keep household transcripts private.
-
-- `openai_realtime.py` configures transcription, VAD, audio resampling and session updates. Server VAD commits turns with `create_response=False`. The client decides when to reply via `_safe_response_create()`. Keep live updates serialized through `_apply_session_update()` and retire pending work on reconnect.
-- In `huggingface_realtime.py`, answer and interruption eligibility are separate. Preserve the mode and interruption state captured at speech onset across overlapping items. Solo speculative pauses can resume. A committed interruption truncates the model's history to audio actually heard. Partial name detection and completed transcripts must not double-trigger.
-- Group mode considers names and follow-ups. Record mode and active TV playback require a name or control phrase. Room modes allow one bounded continuation during hold-off. The group follow-up window accounts for actual playback end. Compare server `response.done` with `hanova/audio_drain.py` before changing timing. See D-050 in `../DECISIONS.md` for the bare-name pause case.
-
-Exercise the affected sequence with fake events. Check reply count, late transcript handling and resume or truncation in `tests/test_conversation_modes.py`, `tests/test_solo_barge.py`, `tests/test_turn_holdoff.py` or `tests/test_followup_window.py`. Live microphone pickup and audible timing require in-room evidence.
-
-### A persona, instruction or tool change
-
-Inspect the assembled `_mode_instructions()`. `prompts.py` combines the locked profile, instance persona and runtime context. The instance `persona.md` can override packaged text. Keep the Taiwan Mandarin default, mode-specific rules and unclear-audio recovery consistent on startup, mode changes and reconnect.
-
-For callable tools, use `../docs/adding-a-skill.md` with the current registry in `tools/core_tools.py`, `toolboxes.py` and `record_mode.py`. Match the module filename, `Tool.name` and profile entry. Check the active mode's allowlist and extras. Prefer an action in an existing family when it fits the tool budget (D-047).
-
-Keep routing cues in descriptions and parameter constraints in schemas. Preserve confirmation and allowlist checks in code. Trace async results through `_deliver_tool_result()`, including `needs_response` and verbatim flags. Distinguish a queued operation from confirmed success in the spoken reply.
-
-Run the relevant cases with `.venv/bin/python -m pytest -q` against `tests/test_prompts_hardening.py`, `tests/test_toolboxes.py` or the affected tests under `tests/tools/`. Check actual session exposure and the result delivered to the model for both success and failure.
+Use [the conversation audit](../../../docs/live-tests.md) for comparison.
+For authorized model trials, replay the same spoken cases, voice, tools and
+video. Vary one factor. Include a miss, a bystander, a correction and a
+failed tool. Count outcomes and measure end of speech to first playback,
+including early speech separately. Use synthetic inputs and stub side effects.
+Leave active visits alone. Keep only non-sensitive diagnostics. Report which
+parts still need an in-room check.

@@ -3444,3 +3444,7 @@ Use the [Live prompting guidance](https://developers.openai.com/api/docs/guides/
 Smooth speech before the existing gain and peak limiter, using a gated loudness estimate with bounded correction. Keep the household mixer, microphone and stock effects unchanged. See the [on-device tests](docs/live-tests.md) and [rollback controls](docs/live.md).
 
 Installed wheel SHA-256 `4115aa0d8572ec9d9c48930d85f515cf78c5d31bb5934450fa6422b7e53176f4`. The verified 1.45.0 wheel and private instance and legacy backups are in `~/.local/state/reachy-companion/release-146-dF3OZmHb/`. Package-only update on SDK and daemon 1.13.0. The existing MediaPipe dependency warning is unchanged.
+
+## D-059 — One conversation guide across coding assistants (2026-12-21)
+
+Use [AGENTS.md](AGENTS.md) and the [shared voice skill](.agents/skills/reachy-companion-voice/SKILL.md). Load Realtime details only for the fallback backend. For GPT-Live, check what the actual session sends, including delegated instructions and tools. An offline test compares startup settings before and after filling unused memory and profile sections in all three modes. Report serialized bytes separately from tokens. Use synthetic voice trials and observable device results to check behavior.

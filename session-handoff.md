@@ -1,5 +1,7 @@
 # Session handoff — 2026-12-21 (1.46.0 installed)
 
+Start with the [project guide](AGENTS.md) and the [shared voice checks](.agents/skills/reachy-companion-voice/SKILL.md) for this build. D-059 describes the offline context regression test.
+
 The Wireless robot has Companion 1.46.0, GPT-Live-1.2, Bailin, VoiceFX and
 speech leveling. Solo is the household startup setting. Use 「瑞奇，切到多人聊天模式」
 for a shared room and 「瑞奇，切到一對一聊天模式」 to return to Solo. An idle name

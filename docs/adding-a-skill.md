@@ -1,10 +1,9 @@
 # Adding a Skill
 
-A "Skill" is a tool the model can call mid-conversation. Adding one is **one new
-file, one line in a profile and one entry in `CORE_TOOL_NAMES`** — the conversational core (`huggingface_realtime.py`,
-`conversation_handler.py`, the dispatcher) is never touched. `home_control` was added
-exactly this way; read `reachy_companion/src/reachy_companion/tools/home_control.py`
-alongside this guide.
+Here a Skill means an application tool. For GPT-Live, follow the
+[voice skill](../.agents/skills/reachy-companion-voice/SKILL.md) and check
+the requested action, the schema exposed to the backend and the result
+heard by the user. Prefer an existing tool family when it fits.
 
 All paths below are relative to `reachy_companion/`.
 
@@ -72,20 +71,25 @@ default_tools = [
 ]
 ```
 
-If the model needs a routing hint ("when the user asks X, use Y"), add one sentence to
-the instruction body below the `+++` block. `home_control` has one.
+Add the name to `CORE_TOOL_NAMES` in `toolboxes.py` for core tools.
+Check mode exclusions and `tests/test_toolboxes.py`. Adding a tool to the
+registry alone does not expose it in a Live session.
 
-Since 1.30.0 the session sends only the names in `CORE_TOOL_NAMES`
-(`toolboxes.py`), so add the tool there too, or `session_tool_exclusions` hides
-it; then update the counts in `tests/test_toolboxes.py`. The session holds 19
-tools, all loaded, and a 20th needs the operator's OK (D-039): first see whether
-the new action belongs in an existing family (`tools/tool_family.py`).
+## Step 3 — check the advertised tools
 
-## Step 3 — restart the app
+For GPT-Live, inspect `live/delegation.py`. `LiveDelegation._available_spec`
+filters tools and actions for mode, prerequisites, permissions and camera
+state. `config()` adds session-specific tools and calls `live/tool_context.py`
+to shorten descriptions. Keep the original schema and dynamic enums intact.
+Use the description for routing and distinctions between related actions.
+Keep consent, argument validation and access control at the execution boundary.
 
-The registry is built once, cached behind a signature of profile + directories
-(`core_tools.py:426-478`), and only rebuilt on `initialize_tools(force=True)`.
-A new file is not hot-loaded.
+Test `LiveDelegation.config()["responses"]["tools"]` before and after mode
+changes. Verify the delegated function call, result, continuation and final
+effect. For the Realtime fallback check `get_tool_specs()` with the active
+exclusions and the result delivered by `_deliver_tool_result()`.
+Rebuild the registry in tests with `initialize_tools(force=True)`. New files
+load on the next app startup.
 
 ## Rules the loader and the runtime enforce
 
@@ -106,44 +110,30 @@ A new file is not hot-loaded.
   This works because `Tool.spec()` reads `self.` (`core_tools.py:81-88`) — instance
   attributes shadow the class defaults, and nothing anywhere reads `type(tool).x`.
   A later env change needs an `initialize_tools(force=True)` rebuild.
-- **`async` means async — do not block.** Tools run as `asyncio.create_task` on the
-  realtime session's own loop (`background_tool_manager.py:157`, started at
-  `huggingface_realtime.py:830`). A blocking `requests.get` or `time.sleep` stalls audio
-  and conversation. Use `httpx.AsyncClient` (already a direct dependency), `await`
-  everything, and wrap unavoidably synchronous work in `asyncio.to_thread`
-  (`tools/go_to_sleep.py:33`).
-- **`needs_response`** (class var, defaults `True`) — leave it `True` when the model
-  should speak a confirmation; set `False` for tools whose effect is physical and
-  self-evident (`play_emotion`, `move_head`). Consumed at
-  `huggingface_realtime.py:779-780`; errors always trigger a response regardless.
+- Keep blocking work off the conversation loop. Use an async client or
+  `asyncio.to_thread` for unavoidable synchronous calls.
+- `needs_response` governs Realtime confirmation. GPT-Live uses its own
+  delegation and continuation path.
+
 - **Names must be unique.** A duplicate `Tool.name` raises at registry build
   (`core_tools.py:300-305`).
 
 ## Verify it worked
 
-```powershell
-cd C:\Project\Reachy-mini\reachy_companion
-..\.venv\Scripts\python.exe -m pytest -q   # green baseline; 30 skips are expected
+Run the relevant tool tests, then the offline Live checks.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_live_skill_matrix.py tests/test_live_delegation.py
+.venv/bin/python -m pytest -q -s tests/test_live_tool_context.py
 ```
 
-Use the project-root venv — a bare `python` picks up Anaconda and fails collection.
-
-Then prove the tool actually reaches the model's session config, which is what
-`get_tool_specs()` returns (`core_tools.py:481-486`):
-
-```powershell
-..\.venv\Scripts\python.exe -c "from reachy_companion.tools.core_tools import get_tool_specs; print(sorted(s['name'] for s in get_tool_specs()))"
-```
-
-Your tool name must appear in that list. Pin it with a test — see
-`tests/test_home_control.py::test_locked_profile_registers_the_skill_by_filename`,
-which rebuilds the real registry and asserts the name is in `get_tool_specs()`.
-Also check the startup log line `tool registered: <name> - <description>`
-(`core_tools.py:477-478`).
+Use synthetic fixtures for a success, a near miss and a failed call. Verify
+that denied requests have no side effects and that a queued action is
+reported accurately. Compare the assembled context with the same fixtures.
 
 ## The other route: remote MCP tools
 
-A Skill that already exists as a remote MCP server needs no Python file at all.
+Realtime can discover tools from a remote MCP server. GPT-Live deliberately excludes arbitrary extra MCP tools.
 `mcp_servers.py` discovers any HTTP(S) MCP endpoint declared in the environment at
 startup and registers each of its tools through the persistent `EXTRA_TOOLS` seam
 (`core_tools.py:111-124`), which survives every registry rebuild. Server aliases and
@@ -156,12 +146,9 @@ its local tools. Adding another server is a new tuple in `_SERVER_ENV` plus two 
 
 ## The ported HomeAssistant-Nova families (D-018)
 
-Twenty-two of the app's Skills are ports of the operator's `ha-actions` MCP
-server, and they follow three extra conventions on top of everything above.
-No single file demonstrates all three, and none can: the destructive tools are
-all cloud tools, and a cloud tool is forbidden to touch the home-network probe
-(convention 2 below, enforced in both directions by
-`tests/test_hanova_integration.py`). Read two worked examples instead —
+Tools ported from the operator's `ha-actions` MCP server follow the additional
+rules below. The home-network probe applies only to house-bound tools.
+See `tests/test_hanova_integration.py` and the worked examples in
 `src/reachy_companion/tools/drive_trash.py` for conventions 1 and 3
 (per-tool gating, then the full arm/claim/complete lifecycle), and
 `src/reachy_companion/tools/play_video.py` for convention 2 (per-tool gating,

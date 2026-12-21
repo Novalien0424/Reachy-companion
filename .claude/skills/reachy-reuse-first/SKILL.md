@@ -1,13 +1,12 @@
 ---
 name: reachy-reuse-first
-description: Use when about to implement, design, prototype or spike any robot-facing behavior for Reachy Mini (tracking, gaze, motion, animations, emotions, camera, audio, app lifecycle), including temporary, fallback or demo-deadline versions; and when official-repo knowledge is missing or stale (no `reference/` clones, a subsystem not yet mapped, upstream moved since the research notes, porting an upstream fix).
+description: Check the official Reachy Mini SDK and Conversation App before changing robot hardware integration or porting upstream features.
 ---
 
 # Reachy Reuse First
 
-The official Pollen Robotics code already solves the robot-specific problems,
-and recreating it is this project's top failure mode (PRD § Rules). The ladder
-and the never-recreate / ours-to-build lists are in CLAUDE.md § Reuse First.
+Follow [Reuse first](../../../AGENTS.md#reuse-first) and the
+[robot integration skill](../../../.agents/skills/reachy-mini-development/SKILL.md).
 
 ## Before writing code
 
@@ -15,10 +14,8 @@ and the never-recreate / ours-to-build lists are in CLAUDE.md § Reuse First.
   (its path in `reference/`), or record in the task file why nothing exists.
 - **Trace every call.** Every SDK or app call in our code traces to a
   signature in the research notes or to a direct read of the cloned source.
-- **Missing clones block the task.** If the clones are missing, or you can't
-  verify what they provide, the deliverable is the research or spike plan
-  plus the blocker, not code. SDK calls written from memory (with `[VERIFY]`
-  markers) are the failure this skill exists to prevent.
+- If a clone is absent or stale, verify the matching official source.
+  Report any interface you cannot verify and continue independent work.
 
 ## What the failure looks like
 
@@ -73,7 +70,8 @@ git clone https://github.com/pollen-robotics/reachy_mini_conversation_app refere
   - emotion moves, speech-reactive movement, movement arbitration.
 
 **Refresh** when upstream has moved:
-1. Run `git -C reference/<repo> pull`.
+1. Compare with the official release in a separate checkout. Preserve
+   existing read-only reference clones.
 2. Run `git log --oneline <note's commit>..HEAD` and
    `git diff <note's commit> HEAD -- <paths we touch>`.
 3. Classify each relevant change:

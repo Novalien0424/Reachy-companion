@@ -26,7 +26,7 @@
     },
     {
       "id": "LIVE-1412-ROOM",
-      "behavior": "GPT-Live requires direct address on each request while ongoing work survives normal room speech. A named stop interrupts.",
+      "behavior": "Group requires direct address on each request. Keep accepted work running through ordinary room speech and preserve named stop in both Group and Solo.",
       "verification": "Use two simultaneous speakers in the room. Check the physical speaker, accepted job count, pause, resume, named stop, next clip, natural ending and YouTube progression.",
       "state": "planned",
       "evidence": "2026-12-21. Companion 1.43.0. Synthetic spoken NAS play, pause, resume, next and stop passed on the Streamer. An unaddressed stop left playback and an image request alone. One generated PNG matched the receiver. YouTube remained buffering at zero. See docs/live-tests.md.",
