@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "LIVE-1440-CAMERA",
+      "behavior": "Send video to GPT-Live throughout awake visits and preserve five-minute idle sleep.",
+      "verification": "Check camera answers, advancing video counters past 120 seconds, controls across mode changes, and idle sleep.",
+      "state": "dev-verified",
+      "evidence": "Companion 1.44.0 on Wireless. Both visual comparisons matched the SDK feed. See docs/live-tests.md and D-056.",
+      "next": "Check natural in-room visual questions with multiple speakers."
+    },
+    {
       "id": "LIVE-1412-ROOM",
       "behavior": "GPT-Live requires direct address on each request while ongoing work survives normal room speech. A named stop interrupts.",
       "verification": "Use two simultaneous speakers in the room. Check the physical speaker, accepted job count, pause, resume, named stop, next clip, natural ending and YouTube progression.",

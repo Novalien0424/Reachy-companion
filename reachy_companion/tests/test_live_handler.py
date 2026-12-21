@@ -229,3 +229,73 @@ async def test_named_stop_controls_receiver_once_without_model_call(monkeypatch)
     handler.player.reset.assert_called_once()
     handler.tools.cancel.assert_called_once()
     assert not handler.guard.claim()
+
+
+@pytest.mark.asyncio
+async def test_continuous_visit_reconnect_stop_and_mute(monkeypatch):
+    """Stream across every mode and beyond the lease. Never override an explicit stop."""
+    monkeypatch.setenv("LIVE_CONTINUOUS_VIDEO", "true")
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    media = SimpleNamespace(get_frame=Mock(return_value=np.ones((360, 640, 3), dtype=np.uint8)))
+    handler = live.LiveHandler(ToolDependencies(SimpleNamespace(media=media), Mock(), camera_enabled=True))
+    handler._mark_activity = Mock()
+    handler.tools = Mock(config=lambda: {"responses": {"tools": []}}, handle=AsyncMock())
+
+    def connect_peer():
+        peer = Mock(frames=0, packets=0, video_active=False, send=AsyncMock())
+        peer.set_video.side_effect = lambda enabled: setattr(peer, "video_active", enabled)
+        handler.peer = peer
+        handler._ready = True
+        return peer
+
+    peer = connect_peer()
+    now = live.time.monotonic()
+    try:
+        await handler._sync_video(now)
+        async with asyncio.timeout(2):
+            while not peer.video.called:
+                await asyncio.sleep(0.01)
+        assert handler.live_status()["sharing"] and handler.live_status()["remaining_s"] is None
+        for mode in ("solo", "record", "group"):
+            await handler.set_conversation_mode(mode)
+            await handler._sync_video(now + 900)
+            assert handler.live_status()["sharing"] and not handler.guard.claim()
+        peer.set_video.assert_called_once_with(True)
+        handler._mark_activity.assert_not_called()
+        handler.set_mic_muted(True)
+        await handler._sync_video(now)
+        assert not handler.live_status()["sharing"] and not peer.video_active
+        handler.set_mic_muted(False)
+        await handler._sync_video(now + 4)
+        assert peer.video_active
+        handler._cut_video()
+        peer = connect_peer()
+        await handler._sync_video(now + 5)
+        assert peer.video_active
+        await handler._event(
+            {"type": "session.input_transcript.delta", "delta": "停止分享畫面", "start_ms": 0, "end_ms": 500}
+        )
+        assert handler.live_status()["paused"] and not peer.video_active
+        peer = connect_peer()
+        await handler._sync_video(now + 30)
+        assert not peer.video_active
+        await handler.set_video_sharing(True)
+        assert peer.video_active and not handler.live_status()["paused"]
+        handler.deps.sleep_requested = True
+        await handler._sync_video(now + 40)
+        assert not peer.video_active
+    finally:
+        handler._cut_video()
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_continuous_camera_disabled(monkeypatch):
+    """A disabled camera must remain off even with the installation preference."""
+    monkeypatch.setenv("LIVE_CONTINUOUS_VIDEO", "true")
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    handler.peer = Mock(video_active=False)
+    handler._ready = True
+    await handler._sync_video(live.time.monotonic())
+    handler.peer.set_video.assert_not_called()
+    assert not handler.live_status()["available"]

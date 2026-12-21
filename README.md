@@ -2,9 +2,10 @@
 
 Reachy Companion turns a [Reachy Mini Wireless](https://www.pollen-robotics.com/)
 into a household companion that feels present in the room. It connects the
-robot's microphone and speaker to OpenAI's `gpt-live-1.2`. Reachy can share
-its camera for up to two minutes at a time. [Open the Live controls](docs/live.md)
-to switch to solo, share video or try a different voice.
+robot's microphone and speaker to OpenAI's `gpt-live-1.2`. On the household robot,
+Live receives camera video while awake in every mode. Five idle minutes
+trigger sleep. [Open the Live controls](docs/live.md) to check or pause
+sharing, change mode or try a different voice.
 
 What it does:
 - It holds a natural, Chinese-first conversation.
@@ -14,7 +15,7 @@ What it does:
 - Start every Live request with “Reachy”, “Richie” or 「瑞奇」, even in solo mode.
   Say “Reachy, stop” to interrupt. Room conversation should leave accepted jobs running.
 
-> **Version 1.43.0** is installed on the household Wireless robot. Live is
+> **Version 1.44.0** is installed on the household Wireless robot. Live is
 > enabled there. Other installs keep the Realtime backend until configured.
 > The five in-room demos are still pending. See the [Live release notes](docs/live.md)
 > for tested behavior and limits on tools, interruption and face enrollment.
@@ -74,7 +75,7 @@ Every Live request starts with a direct name, including during TV playback.
 | Mode | Say | What Reachy does |
 |---|---|---|
 | 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Starts here by default. Ignores nearby conversation. |
-| 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Enables opt-in camera sharing. Still requires the name. |
+| 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Keeps video active on the household robot. Still requires the name. |
 | 紀錄模式 `record` | 「瑞奇，進入紀錄模式」 | Keeps room notes in memory. Say 「瑞奇，幫我總結」 for a summary. |
 
 - **紀錄模式 notes:** kept in memory only, never written to disk. They are
@@ -231,6 +232,7 @@ Settings live in `reachy_companion/.env`. Start from
 | `REALTIME_DEFAULT_MODE` | The boot mode: `group` (default), `one_on_one` or `record`. |
 | `REALTIME_VAD_TYPE` | Turn detection: `server_vad` (default) or `semantic_vad`. |
 | `REALTIME_VAD_SILENCE_DURATION_MS` | Silence before Reachy takes its turn. Default `1000`, so a Mandarin pause mid-sentence doesn't end the turn. |
+| `LIVE_CONTINUOUS_VIDEO` | Household setting `true`. Streams video to OpenAI in every unmuted Live mode while awake. Other installs default to a manual two-minute solo grant. |
 | `LIVE_CONTROL_RECOVERY` | Default `true`. Recheck missed short commands during activity using additional OpenAI transcription. See [privacy and cost](docs/live.md). |
 | `REALTIME_PARTY_FOLLOWUP_S` | Realtime only. The follow-up window in group mode, counted from when Reachy stops talking. Default `20`. |
 | `REALTIME_HOLDOFF_MAX_DEFER_MS` | In group and record mode an answer waits for one continuation at most; this is the safety net for a continuation that never ends. Default `15000`; `0` removes the bound. |

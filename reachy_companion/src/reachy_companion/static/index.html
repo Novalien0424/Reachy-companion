@@ -30,9 +30,9 @@
         <p id="live-camera-countdown" class="hidden"></p>
         <button id="live-mode" type="button" class="ghost hidden" disabled>Switch to solo</button>
         <p id="live-camera-context" class="muted"></p>
-        <p class="muted">Sharing sends live video of Reachy’s surroundings to OpenAI for up to 120 seconds. Check that everyone in view agrees before you start.</p>
+        <p id="live-camera-disclosure" class="muted">Sharing sends live video of Reachy’s surroundings to OpenAI for up to 120 seconds. Check that everyone in view agrees before you start.</p>
         <div id="live-camera-consent">
-          <label><input id="live-camera-agree" type="checkbox" /> I agree to share live video for this session.</label>
+          <label><input id="live-camera-agree" type="checkbox" /> <span id="live-camera-agree-text">I agree to share live video for this session.</span></label>
           <label id="live-camera-pin-label" for="live-camera-pin" class="hidden">Camera access code</label>
           <input id="live-camera-pin" type="password" autocomplete="off" class="hidden" />
           <button id="live-camera-start" type="button" disabled>Share camera for up to 120s</button>
@@ -43,7 +43,7 @@
 
       <section id="live-voice-panel" class="panel hidden" aria-labelledby="live-voice-title">
         <h2 id="live-voice-title">Live voice</h2>
-        <p class="muted">Try Bailin or Tanyang for Taiwan Mandarin. Changing voice reconnects Live and stops camera sharing.</p>
+        <p id="live-voice-disclosure" class="muted">Try Bailin or Tanyang for Taiwan Mandarin. Changing voice reconnects Live and stops camera sharing.</p>
         <label for="live-voice-select">Voice</label>
         <select id="live-voice-select" disabled></select>
         <button id="live-voice-apply" type="button" disabled>Apply voice</button>

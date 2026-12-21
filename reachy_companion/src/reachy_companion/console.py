@@ -259,6 +259,11 @@ class LocalStream:
 
     def _install_handler(self, handler: ConversationHandler) -> None:
         """Set the active handler and wire LocalStream-owned helpers into it."""
+        previous = getattr(self, "handler", None)
+        if callable(getattr(type(handler), "set_mic_muted", None)):
+            handler.set_mic_muted(self._mic_muted)  # type: ignore[attr-defined]
+            if getattr(previous, "video_paused", False) is True:
+                handler.video_paused = True  # type: ignore[attr-defined]
         self.handler = handler
         self.handler._clear_queue = self.clear_audio_queue
         self._attach_observers_to_handler()
@@ -401,7 +406,11 @@ class LocalStream:
                 "available": bool(status["available"]),
                 "connected": bool(status["connected"]),
                 "sharing": bool(status["sharing"]),
-                "remaining_s": min(120, max(0, int(status["remaining_s"]))),
+                "continuous": bool(status.get("continuous")),
+                "paused": bool(status.get("paused")),
+                "frames": int(status.get("frames", 0)),
+                "video_packets": int(status.get("video_packets", 0)),
+                "remaining_s": None if status.get("continuous") else min(120, max(0, int(status["remaining_s"]))),
                 "mode": status["mode"],
                 "model": status["model"],
             }
@@ -420,7 +429,7 @@ class LocalStream:
                 if (
                     not status["available"]
                     or not status["connected"]
-                    or status["mode"] != "solo"
+                    or (status["mode"] != "solo" and not status["continuous"])
                     or status["sharing"]
                 ):
                     raise ValueError("Camera sharing is unavailable or already active.")
@@ -901,7 +910,7 @@ class LocalStream:
                 if callable(mute_hook):
                     mute_hook(self._mic_muted)
                 logger.info("Microphone %s via /rpc", "muted" if self._mic_muted else "unmuted")
-                if self._mic_muted and self._live_status()["sharing"]:
+                if self._mic_muted and not self._live_status().get("continuous") and self._live_status()["sharing"]:
                     try:
                         await self._change_live_video_on_loop(False)
                     except ValueError:

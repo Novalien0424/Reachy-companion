@@ -9,6 +9,11 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.44.0] — 2026-12-21 · Camera while awake
+
+- Enable continuous video on the household robot in all Live modes. Preserve five-minute idle sleep and the name requirement for replies.
+- Show live transmission status in settings. Pause video for the visit by voice or settings. Mute suspends video. Other installs retain manual solo sharing by default.
+
 ## [1.43.0] — 2026-12-21 · Named requests in shared rooms
 
 - Require fresh direct address for Live replies and tools in every mode. Handle named stops locally. Recheck missed short transport controls during activity with optional GPT-Live-Transcribe.

@@ -43,7 +43,7 @@ and interruption history.
 - **Three ways of taking part,** switched by voice:
   - **多人 (group, the start mode)** requires direct address for every request,
     including follow-ups. Nearby conversation must leave ongoing work alone.
-  - **一對一 (one-on-one)** retains that rule and allows opt-in camera sharing.
+  - **一對一 (one-on-one)** retains that rule and allows manual sharing on other installs.
     An addressed stop can interrupt speech and cancel work. A cough, another
     question or an unaddressed stop must leave accepted jobs running.
 
@@ -72,12 +72,13 @@ and interruption history.
 - **Pictures on request.** It takes one picture when asked and describes it:
   what someone is holding, what colour it is, how they look. It can turn
   toward a direction first (「轉到右邊去看看有誰」). A still grants no ongoing camera access.
-- **Shared video.** In solo mode a person can explicitly share Reachy's
-  camera with OpenAI for up to 120 seconds. The local settings screen shows
-  the countdown and a stop button. Mute, mode change, disconnect and sleep
-  revoke access. A spoken stop also ends sharing when recognized.
+- **Shared video.** With the household preference enabled, Live receives
+  video in all modes while awake and unmuted. Explicit camera stop pauses
+  sharing for the visit, including across reconnects. Five idle minutes put
+  Reachy to sleep. With this preference disabled, a manual solo grant expires
+  after 120 seconds. The local settings page shows sharing state and controls.
 - **Faces.**
-  - **Live recognition** uses the local registry on an addressed request.
+  - **Live recognition** requires pausing sharing and uses the local registry on an addressed request.
     Live keeps enrollment and automatic greetings disabled.
 
   - **Privacy:** recognition runs on the robot, and recognition

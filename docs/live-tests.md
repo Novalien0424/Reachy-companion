@@ -1,5 +1,14 @@
 # Reachy Mini Live tests
 
+## 21 December 2026, version 1.44.0
+
+The production preference is continuous video while awake with five-minute idle sleep. D-056 supersedes the earlier household camera policy. The default for installations without the preference remains a manual 120-second grant in solo mode.
+
+- **Visual answers.** Two synthesized, named questions asked GPT-Live-1.2 to compare left against right and top against bottom. The robot computed mean brightness from the same SDK frames it sent to Live. Both answers matched the brighter half. No camera images, room speech or descriptions of the room were retained for the comparison. The trial used the robot speaker and disabled actions. This small check does not measure fine detail, brief motion or recognition accuracy.
+- **Automatic start.** The managed app connected in group mode without a browser grant. At six seconds the peer had sent 35 frames and 366 video packets. At 60 seconds it had sent 303 frames and 3,243 packets. At 126 seconds it had sent 632 frames and 6,782 packets. The camera remained active beyond the old cutoff.
+- **Idle shutdown.** At 233 seconds the camera had sent 1,161 frames. The five-minute inactivity timer then put Reachy to sleep. Video stopped at 1,468 frames and 15,916 packets. The server confirmed session closure with 297 billable seconds, zero voiced chunks, no command errors and no camera failure. That is about US$0.35 in Live duration at the active video rate, excluding extras.
+- **Regression checks.** 2,444 Python tests passed and 31 were skipped with the separate Claude integration file excluded. All three Node settings tests passed. Offline checks covered mode transitions, reconnection, explicit camera stop, mute, sleep, disabled camera access and the manual path. The local settings tunnel reached the physical robot.
+
 ## 21 December 2026, version 1.43.0
 
 ### Why the old behavior failed

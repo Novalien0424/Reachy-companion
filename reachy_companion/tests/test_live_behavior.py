@@ -50,7 +50,9 @@ def test_live_persona_and_policy_are_separate(tmp_path: Path) -> None:
     for legacy in ("wait_for_user", "response.create", "final_answer", "commentary"):
         assert legacy not in prompt
     assert "目前畫面分享中" in build_instructions(tmp_path, ConversationMode.ONE_ON_ONE, True)
-    record = build_instructions(tmp_path, ConversationMode.RECORD, True)
+    continuous = build_instructions(tmp_path, ConversationMode.RECORD, True)
+    assert "紀錄模式保持安靜" in continuous and "禁止拍攝或分享畫面" not in continuous
+    record = build_instructions(tmp_path, ConversationMode.RECORD, False)
     assert "紀錄模式禁止拍攝或分享畫面" in record
     assert "目前畫面分享中" not in record
     assert "已開始的操作先查狀態" in backend_instructions()

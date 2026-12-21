@@ -5,8 +5,14 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.43.0 installed on Wireless, 2026-12-21.** Every Live mode requires
-a new direct name. Accepted media work continues through room speech.
+**1.44.0 installed on Wireless, 2026-12-21.** Continuous camera sharing is
+enabled in every mode during awake, unmuted Live visits. Five idle minutes
+trigger sleep. Both visual questions matched on-device brightness checks.
+See [test results](docs/live-tests.md), [controls](docs/live.md) and D-056.
+
+### 1.43.0, 21 December
+
+Every Live mode requires a new direct name. Accepted media work continues through room speech.
 Two real NAS clips, named transport controls and one generated picture
 reached the Streamer. The YouTube ID matched but motion remains unverified.
 See [test results](docs/live-tests.md), [controls](docs/live.md) and D-055.

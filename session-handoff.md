@@ -1,13 +1,15 @@
-# Session handoff — 2026-12-21 (1.43.0 installed)
+# Session handoff — 2026-12-21 (1.44.0 installed)
 
 The household Wireless robot runs GPT-Live-1.2 with Bailin and VoiceFX.
+Continuous video is enabled for all unmuted Live modes. Camera stop pauses
+sharing for the visit. Keep five-minute idle sleep. See D-056 for rollback.
 The name is required for every new Live request in every mode. A direct
 stop is handled locally. The existing VAD and a second short transcription
 can recover missed transport commands. See [controls and privacy](docs/live.md)
 and [hardware evidence](docs/live-tests.md). The remaining high-priority
 checks are real simultaneous speakers and independent YouTube screen
 progress. Do not assume that a matching video ID proves motion. D-055
-records the wheel digest and rollback. No Claude skills changed.
+records the shared-room policy. No Claude skills changed.
 
 # Session handoff — 2026-12-20 (1.42.1 installed)
 

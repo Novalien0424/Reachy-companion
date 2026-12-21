@@ -207,3 +207,27 @@ def test_only_loopback_can_change_mode_and_switch_never_grants_video(live_contro
         assert client.post("/live/mode", headers=headers, json={"mode": "solo"}).status_code == 403
     handler.set_conversation_mode.assert_awaited_once_with("solo")
     assert handler.calls == []
+
+
+def test_live_continuous_group_can_pause_and_resume(live_controls):
+    """Expose stream counters and support explicit controls outside solo mode."""
+    app, _, handler = live_controls
+    original = handler.live_status
+    handler.live_status = lambda: {
+        **original(),
+        "mode": "group",
+        "continuous": True,
+        "remaining_s": None,
+        "frames": 640,
+        "video_packets": 3200,
+        "paused": not handler.sharing,
+    }
+    handler.sharing = True
+    headers = {"Origin": "http://localhost"}
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        info = client.get("/live/status").json()
+        assert info["continuous"] and info["remaining_s"] is None
+        assert info["frames"] == 640 and info["video_packets"] == 3200
+        assert client.post("/live/video", json={"enabled": False}, headers=headers).json()["paused"]
+        assert client.post("/live/video", json={"enabled": True}, headers=headers).status_code == 400
+        assert client.post("/live/video", json={"enabled": True, "consent": True}, headers=headers).json()["sharing"]

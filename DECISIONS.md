@@ -3406,3 +3406,23 @@ Installed Companion 1.43.0 from wheel SHA-256
 `40281ad05f11f29353743cc19e34b9812bc19d3a53ae8723a150dc5ecd7b3eb0`.
 The robot retained the 1.42.1 rollback wheel and a private instance backup.
 The shared SDK remained 1.13.0 and the install added no dependency conflicts.
+
+## D-056 — Continuous Live video during awake visits (2026-12-21)
+
+The owner selected automatic camera sharing while awake with five minutes
+of idle time before sleep. This supersedes the D-051 manual solo limit for
+the household installation. Other installations retain manual solo sharing
+unless configured. The robot starts video after Live connects, in every
+mode. Keep D-055 name admission unchanged. Video frames do not count as
+conversation activity. A camera stop lasts until explicit resume or the next
+app visit. Mute suspends video and sleep ends the session. Reconnection
+retains the explicit pause.
+
+The robot's instance has `LIVE_CONTINUOUS_VIDEO=true`. The existing WebRTC
+connection carries 640 × 360 H.264 at five frames per second. The active
+rate including audio is US$0.07 per minute. See [controls and cost](docs/live.md).
+The operator can roll back to manual sharing by removing that preference
+and restarting Companion. The previous 1.43.0 wheel and private instance
+backup are retained. The 1.44.0 wheel SHA-256 is
+`09b1983ee302be3326a910cff2baa6593dd9ec73ea6a3c2ee1801ec322c36737`.
+The shared SDK and daemon remain 1.13.0.

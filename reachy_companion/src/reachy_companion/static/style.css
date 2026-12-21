@@ -223,6 +223,13 @@ button.ghost:hover { border-color: rgba(94, 240, 193, 0.4); }
   color: var(--error);
   border-color: var(--error);
 }
+#live-camera-panel.is-starting {
+  border-color: var(--warn);
+}
+#live-camera-panel.is-starting #live-camera-state {
+  color: var(--warn);
+  border-color: var(--warn);
+}
 #live-camera-countdown {
   font-size: 1.4rem;
   color: var(--error);
