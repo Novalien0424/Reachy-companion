@@ -29,20 +29,24 @@ enough that people stop adapting to the machine.
 
 ## What Reachy can do
 
+The following describes the product goals. See [Live deployment](live.md)
+for the current subset, including restrictions on confirmation, enrollment
+and interruption history.
+
 ### Converse
 
-- **Voice.** Speech to speech on `gpt-realtime-2.1`, in a voice of its
+- **Voice.** Speech to speech on `gpt-live-1.2`, in a voice of its
   own: an on-device character filter (pitch-shifted, duration kept, with an
   off switch).
 - **Persona.** The persona is the operator's. It lives in `persona.md` on the
   robot and changes without a rebuild.
 - **Three ways of taking part,** switched by voice:
-  - **多人 (group, the start mode):** Reachy answers only a turn that names it
-    (「瑞奇，…」), or one inside a short follow-up window after an answered
-    turn. Room talk gets no reply and does not cut Reachy off.
-  - **一對一 (one-on-one):** Reachy answers one person without needing its
-    name. Talking over Reachy interrupts it, and the conversation carries on
-    from what was actually heard. A 「嗯」 or a cough does not interrupt it.
+  - **多人 (group, the start mode)** requires direct address for every request,
+    including follow-ups. Nearby conversation must leave ongoing work alone.
+  - **一對一 (one-on-one)** retains that rule and allows opt-in camera sharing.
+    An addressed stop can interrupt speech and cancel work. A cough, another
+    question or an unaddressed stop must leave accepted jobs running.
+
   - **紀錄模式 (record):** Reachy stays silent and keeps notes of everything
     said. 「瑞奇幫我總結」 reads back a summary, and leaving the mode wipes the
     notes.
@@ -67,14 +71,18 @@ enough that people stop adapting to the machine.
 
 - **Pictures on request.** It takes one picture when asked and describes it:
   what someone is holding, what colour it is, how they look. It can turn
-  toward a direction first (「轉到右邊去看看有誰」). No continuous video
-  leaves the robot.
+  toward a direction first (「轉到右邊去看看有誰」). A still grants no ongoing camera access.
+- **Shared video.** In solo mode a person can explicitly share Reachy's
+  camera with OpenAI for up to 120 seconds. The local settings screen shows
+  the countdown and a stop button. Mute, mode change, disconnect and sleep
+  revoke access. A spoken stop also ends sharing when recognized.
 - **Faces.**
-  - **What it does:** it learns a face when asked (「記住我」) and answers
-    「你認得我嗎」. At wake it greets the people it knows by name, and it
-    greets a stranger as a stranger.
-  - **Privacy:** recognition runs on the robot, and frames and face
-    signatures never leave it.
+  - **Live recognition** uses the local registry on an addressed request.
+    Live keeps enrollment and automatic greetings disabled.
+
+  - **Privacy:** recognition runs on the robot, and recognition
+    buffers and face signatures stay local. Shared video and requested
+    pictures may include people in view.
 
 ### Remember
 
@@ -129,7 +137,7 @@ enough that people stop adapting to the machine.
 The POC succeeds when five demonstrations work reliably in front of a person:
 
 1. **Conversation:** a multi-turn Chinese conversation in which the person
-   interrupts Reachy mid-speech.
+   interrupts Reachy mid-speech with a named stop.
 2. **Expression:** a fitting physical reaction during conversation.
 3. **Vision:** Reachy correctly describes an object it is shown.
 4. **Web:** a question about today triggers a search the person didn't ask
@@ -158,12 +166,13 @@ capabilities are built and in daily use but not yet formally verified;
 
 ## Rules
 
-- **Full-tier model.** Reachy runs on `gpt-realtime-2.1` (operator decision,
-  2026-11-22, D-049; mini before that). The tools were shaped for what mini
-  does on its first call, and keep that shape.
-- **The model decides.** It chooses what to say and which tool to call. Code
-  holds only the safety rails, the timing, and the truth about the physical
-  state.
+- **Live voice and vision.** The household robot uses `gpt-live-1.2`
+  with a fixed `gpt-6-luna` Responses backend for delegated work (D-051).
+  The operator can select `gpt-realtime-2.1` for rollback.
+- **Conversation boundaries.** Companion checks direct address before speech
+  and delegation. GPT-Live controls timing within a reply. Accepted work has
+  a separate lifetime and local transport controls (D-055).
+
 - **Movement runs without the model.** Tracking, idle motion and arbitration
   run on the official Reachy code. The model triggers expressions; it doesn't
   steer motors.
@@ -173,8 +182,8 @@ capabilities are built and in daily use but not yet formally verified;
   read-back and the person's yes, within a short window. The confirmed call
   runs the action that was read back, not new arguments.
 - **Privacy:**
-  - only an explicitly requested picture leaves the robot;
-  - face data stays on it;
+  - only requested stills or explicitly shared video go to OpenAI for vision;
+  - face recognition templates stay on the robot;
   - secrets live in `.env` files, never in source;
   - no tool text carries a personal identifier.
 - **The robot stays the robot's.** Deploys are app-only, and the daemon is
@@ -184,10 +193,10 @@ capabilities are built and in daily use but not yet formally verified;
 
 **Out of scope:**
 - a generic agent platform or plugin marketplace, or a Skill SDK;
-- multi-model routing;
+- dynamic selection among backend models;
 - a long-term memory architecture or an identity system beyond the bounded
   per-person store below;
-- continuous video understanding;
+- always-on video sharing;
 - a new motion engine or custom motor control;
 - mobile or desktop apps;
 - production observability;

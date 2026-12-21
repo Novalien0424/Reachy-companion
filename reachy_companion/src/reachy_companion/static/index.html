@@ -19,6 +19,37 @@
         <p class="subtitle">Configure your OpenAI API key for the conversation app.</p>
       </header>
 
+      <section id="live-camera-panel" class="panel hidden" aria-labelledby="live-camera-title">
+        <div class="panel-heading">
+          <div>
+            <p id="live-camera-model" class="eyebrow">Live</p>
+            <h2 id="live-camera-title">Camera sharing</h2>
+          </div>
+          <span id="live-camera-state" class="chip" role="status">Checking…</span>
+        </div>
+        <p id="live-camera-countdown" class="hidden"></p>
+        <button id="live-mode" type="button" class="ghost hidden" disabled>Switch to solo</button>
+        <p id="live-camera-context" class="muted"></p>
+        <p class="muted">Sharing sends live video of Reachy’s surroundings to OpenAI for up to 120 seconds. Check that everyone in view agrees before you start.</p>
+        <div id="live-camera-consent">
+          <label><input id="live-camera-agree" type="checkbox" /> I agree to share live video for this session.</label>
+          <label id="live-camera-pin-label" for="live-camera-pin" class="hidden">Camera access code</label>
+          <input id="live-camera-pin" type="password" autocomplete="off" class="hidden" />
+          <button id="live-camera-start" type="button" disabled>Share camera for up to 120s</button>
+        </div>
+        <button id="live-camera-stop" type="button" class="live-stop ghost" disabled>Stop camera sharing</button>
+        <p id="live-camera-message" class="status" role="status"></p>
+      </section>
+
+      <section id="live-voice-panel" class="panel hidden" aria-labelledby="live-voice-title">
+        <h2 id="live-voice-title">Live voice</h2>
+        <p class="muted">Try Bailin or Tanyang for Taiwan Mandarin. Changing voice reconnects Live and stops camera sharing.</p>
+        <label for="live-voice-select">Voice</label>
+        <select id="live-voice-select" disabled></select>
+        <button id="live-voice-apply" type="button" disabled>Apply voice</button>
+        <p id="live-voice-message" class="status" role="status"></p>
+      </section>
+
       <div id="configured" class="panel hidden">
         <div class="panel-heading">
           <div>
@@ -50,5 +81,6 @@
     </div>
 
     <script src="/static/main.js"></script>
+    <script type="module" src="/static/live-camera.js"></script>
   </body>
 </html>

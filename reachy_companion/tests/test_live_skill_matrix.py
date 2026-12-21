@@ -1,0 +1,378 @@
+"""Offline wire-to-tool checks using the locked profile and synthetic external I/O."""
+
+from __future__ import annotations
+import json
+import base64
+import asyncio
+import importlib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call
+
+import numpy as np
+import pytest
+import pytest_asyncio
+
+from reachy_companion.live import delegation
+from reachy_companion.hanova import nas, settings, ha_client
+from reachy_companion.memory import list_memory_facts
+from reachy_companion.conversation_mode import ConversationMode
+
+
+WEB = "pollen_robotics_reachy_mini_search_tool__search_web"
+CLOCK = "pollen_robotics_reachy_mini_time_tool__get_time"
+JPEG = b"\xff\xd8synthetic\xff\xd9"
+
+
+def _mod(name):
+    return importlib.import_module(f"reachy_companion.tools.{name}")
+
+
+class Session:
+    """A synthetic caller and the real Live bridge."""
+
+    def __init__(self, core, tmp_path):
+        """Supply local dependencies without contacting a robot."""
+        self.mode = ConversationMode.ONE_ON_ONE
+        self.sharing = False
+        self.events = []
+        self.sequence = 0
+        self.claim = MagicMock(return_value=True)
+        robot = MagicMock()
+        robot.get_current_head_pose.return_value = np.eye(4)
+        robot.get_current_joint_positions.return_value = ([0.0] * 7, [0.0, 0.0])
+        robot.media.get_frame_jpeg.return_value = JPEG
+        robot.media.get_frame.return_value = np.zeros((2, 2, 3), dtype=np.uint8)
+        self.deps = core.ToolDependencies(
+            robot,
+            MagicMock(),
+            instance_path=tmp_path,
+            camera_enabled=True,
+            motion_duration_s=0.0,
+            face_recognizer=MagicMock(),
+            set_conversation_mode=AsyncMock(side_effect=self.switch),
+            go_to_sleep=MagicMock(),
+            begin_sleep=MagicMock(side_effect=self.begin_sleep),
+        )
+        self.bridge = delegation.LiveDelegation(
+            self.deps,
+            self.send,
+            lambda: True,
+            lambda: self.mode,
+            lambda: self.sharing,
+            claim=self.claim,
+        )
+        self.refresh()
+
+    async def switch(self, mode):
+        """Apply a simulated handler mode switch."""
+        self.mode = ConversationMode(mode)
+        self.refresh()
+        return {"ok": True, "status": "mode_set", "mode": mode}
+
+    def refresh(self):
+        """Read the actual configured tool schemas."""
+        self.specs = {spec["name"]: spec for spec in self.bridge.config()["responses"]["tools"]}
+
+    def begin_sleep(self):
+        """Simulate the handler muting the microphone."""
+        self.deps.sleep_requested = True
+
+    async def send(self, event):
+        """Capture outgoing protocol events."""
+        self.events.append(event)
+
+    async def invoke(self, name, args, transcript=None):
+        """Send a complete function call and assert exactly one response continuation."""
+        self.sequence += 1
+        did, rid, cid = (f"{prefix}{self.sequence}" for prefix in ("d", "r", "c"))
+        if transcript is not None:
+            await self.bridge.handle({"type": "session.input_transcript.delta", "delta": transcript})
+        self.events.clear()
+        await self.bridge.handle(
+            {
+                "type": "session.delegation.created",
+                "delegation": {"target": "responses", "id": did, "response_id": rid},
+            }
+        )
+
+        async def event(kind, **fields):
+            await self.bridge.handle(
+                {"type": "response.event", "delegation_id": did, "event": {"type": kind, **fields}}
+            )
+
+        await event("response.created", response={"id": rid})
+        await event(
+            "response.output_item.done",
+            item={
+                "type": "function_call",
+                "name": name,
+                "call_id": cid,
+                "arguments": json.dumps(args),
+            },
+        )
+        await event("response.completed", response={"id": rid})
+        await asyncio.wait_for(asyncio.gather(*self.bridge._tasks), timeout=3)
+        outputs = [e["item"] for e in self.events if e.get("item", {}).get("type") == "function_call_output"]
+        assert len(outputs) == 1 and outputs[0]["call_id"] == cid
+        assert self.events[-1]["type"] == "response.create"
+        assert sum(e["type"] == "response.create" for e in self.events) == 1
+        result = json.loads(outputs[0]["output"])
+        await event("response.created", response={"id": rid + "-continued"})
+        await event("response.completed", response={"id": rid + "-continued"})
+        assert not self.bridge.busy
+        return result
+
+
+@pytest_asyncio.fixture
+async def session(monkeypatch, tmp_path):
+    """Load the locked-profile registry using an isolated instance and fake remote clients."""
+    core = _mod("core_tools")
+    for attr, value in (
+        ("_TOOLS_SIGNATURE", None),
+        ("_TOOLS_INSTANCE_PATH", tmp_path),
+        ("ALL_TOOLS", {}),
+        ("EXTRA_TOOLS", {}),
+        ("_LOADED_TOOL_CLASS_CACHE", {}),
+        ("_LOADED_REMOTE_TOOL_CACHE", {}),
+    ):
+        monkeypatch.setattr(core, attr, value)
+    monkeypatch.setattr(core.config, "AUTOLOAD_EXTERNAL_TOOLS", False)
+    monkeypatch.setenv("HA_ENTITIES", '{"test lamp":"light.test_lamp"}')
+    monkeypatch.setattr(settings, "ha_url", lambda: "http://ha.invalid")
+    monkeypatch.setattr(settings, "ha_token", lambda: "test-only")
+    monkeypatch.setattr(settings, "tool_status", lambda name: (True, ""))
+    monkeypatch.setattr(settings, "media_dir_override", lambda: None)
+    monkeypatch.setenv("FACE_GREETING_FACTS", "2")
+    clients = {}
+
+    def build_client(alias, *args, **kwargs):
+        client = clients[alias] = SimpleNamespace(call_tool=AsyncMock())
+        return client
+
+    monkeypatch.setattr(core, "build_remote_client", build_client)
+    core.initialize_tools(instance_path=tmp_path, force=True)
+    monkeypatch.setattr(delegation, "get_tools", core.get_tools)
+    monkeypatch.setattr(_mod("move_head"), "MOVE_HEAD_HOLD_S", 0.0)
+    monkeypatch.setattr(_mod("look_around"), "LOOK_AROUND_SETTLE_S", 0.0)
+    library = MagicMock()
+    library.list_moves.return_value = ["laughing2"]
+    monkeypatch.setattr(_mod("play_emotion"), "RecordedMoves", MagicMock(return_value=library))
+    harness = Session(core, tmp_path)
+    harness.clients = clients
+    try:
+        yield harness
+    finally:
+        await harness.bridge.shutdown()
+        nas.clear_session()
+
+
+@pytest.mark.asyncio
+async def test_real_config_and_invalid_arguments(session):
+    """Each advertised tool rejects unknown arguments and continues the response."""
+    names = {
+        "camera",
+        "look_around",
+        "play_emotion",
+        "dance",
+        "head",
+        "face",
+        "memory",
+        "home_control",
+        "music",
+        WEB,
+        CLOCK,
+        "set_conversation_mode",
+        "go_to_sleep",
+        "youtube",
+        "nas",
+        "draw_picture",
+        "drive",
+        "media_task",
+    }
+    assert set(session.specs) == names
+    for name in sorted(names - {"media_task"}):
+        assert "permitted schema" in (await session.invoke(name, {"unexpected": True}))["error"], name
+    assert "error" in await session.invoke("media_task", {"action": "invalid"})
+    for name, args in (
+        ("face", {"action": "remember", "name": "Test"}),
+        ("drive", {"action": "trash", "file_id": "test-id"}),
+        ("home_control", {"action": "turn_on", "target": "not-allowed"}),
+        ("set_conversation_mode", {"mode": "invalid"}),
+        ("dance", {"action": "play", "repeat": "2"}),
+        (WEB, {"query": "test", "max_results": 11}),
+    ):
+        assert "permitted schema" in (await session.invoke(name, args))["error"]
+    for name in ("email_send", "wait_for_user", "summarize_conversation"):
+        assert "error" in await session.invoke(name, {})
+    session.deps.reachy_mini.media.get_frame_jpeg.assert_not_called()
+    session.deps.movement_manager.queue_move.assert_not_called()
+    assert session.claim.call_count == session.sequence
+
+
+@pytest.mark.asyncio
+async def test_camera_and_look_around(session):
+    """One authorized JPEG travels separately from the actual camera tool result."""
+    args = {"question": "what is there?"}
+    assert "error" in await session.invoke("camera", args)
+    assert await session.invoke("camera", args, "幫我拍一張照") == {"image_attached": True}
+    image = session.events[0]["item"]["content"][0]
+    assert image["image_url"] == "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+    result = await session.invoke("look_around", {"direction": "left", **args}, "看看左邊有什麼")
+    assert result == {"image_attached": True, "direction_requested": "left", **args}
+    manager = session.deps.movement_manager
+    manager.clear_move_queue.assert_called_once()
+    manager.queue_move.assert_called_once()
+    manager.suspend_head_tracking.assert_called_once_with("look_around")
+    manager.restore_head_tracking.assert_called_once_with("look_around")
+    assert "error" in await session.invoke("look_around", {"direction": "right"})
+    assert session.deps.reachy_mini.media.get_frame_jpeg.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_face_recognition(session):
+    """The local recognizer result preserves its identity envelope and includes no image."""
+    recognizer = session.deps.face_recognizer
+    recognizer.identify.return_value.as_dict.return_value = {"status": "recognized", "name": "Test Person"}
+    result = await session.invoke("face", {"action": "identify"}, "你認得我嗎")
+    assert result["status"] == "recognized" and result["name"] == "Test Person"
+    assert result["require_repeat_verbatim"] is True and result["response_text"] == "Test Person"
+    assert result["known_facts"] == [] and session.deps.current_person == "Test Person"
+    recognizer.identify.assert_called_once()
+    assert all(e.get("item", {}).get("type") != "message" for e in session.events)
+    session.sharing = True
+    session.refresh()
+    assert "face" not in session.specs and "error" in await session.invoke("face", {"action": "identify"})
+    recognizer.identify.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_body_actions(session):
+    """Real head, dance and emotion tools reach the movement manager."""
+    manager = session.deps.movement_manager
+    assert await session.invoke("head", {"action": "turn", "direction": "up"}) == {
+        "status": "move_queued",
+        "direction_requested": "up",
+    }
+    assert manager.queue_move.call_args.args[0].target_head_pose.shape == (4, 4)
+    assert (await session.invoke("head", {"action": "follow"}))["head_tracking"] is True
+    assert (await session.invoke("head", {"action": "stop_following"}))["head_tracking"] is False
+    manager.set_head_tracking.assert_has_calls([call(True), call(False)])
+    move = session.specs["dance"]["parameters"]["properties"]["move"]["enum"][0]
+    assert await session.invoke("dance", {"action": "play", "move": move, "repeat": 2}) == {
+        "status": "queued",
+        "move": move,
+        "repeat": 2,
+    }
+    assert await session.invoke("play_emotion", {"emotion": "happy"}) == {"status": "queued", "emotion": "laughing2"}
+    assert manager.queue_move.call_count == 4
+    assert await session.invoke("dance", {"action": "stop"}) == {
+        "status": "stop_queued",
+        "stopped": ["dance", "emotion"],
+    }
+    assert manager.clear_move_queue.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_memory(session):
+    """The real memory family writes only the temporary test instance."""
+    fact = "Enjoys synthetic puzzle games"
+    assert (await session.invoke("memory", {"action": "save", "fact": fact}))["saved"] == fact
+    assert [f.text for f in list_memory_facts(session.deps.instance_path)] == [fact]
+    assert (await session.invoke("memory", {"action": "forget", "query": "synthetic puzzle"}))["removed"] == fact
+    assert list_memory_facts(session.deps.instance_path) == []
+
+
+@pytest.mark.asyncio
+async def test_home_control_and_drive(session, monkeypatch):
+    """HA control reads back the allowed device and Drive lists only the requested folder."""
+    read = AsyncMock(side_effect=[{"ok": True, "result": {"state": s}} for s in ("off", "on")])
+    service = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(ha_client, "ha_get_state", read)
+    monkeypatch.setattr(ha_client, "ha_call_service", service)
+    assert await session.invoke("home_control", {"action": "turn_on", "target": "test lamp"}) == {
+        "ok": True,
+        "action": "turn_on",
+        "target": "test lamp",
+        "state": "on",
+    }
+    service.assert_awaited_once_with("light", "turn_on", {"entity_id": "light.test_lamp"}, timeout_s=20.0)
+    assert read.await_count == 2
+    monkeypatch.setattr(settings, "drive_parent_id", lambda: "test-folder")
+    files = MagicMock(return_value=[{"id": "synthetic-id", "name": "test.txt", "mimeType": "text/plain"}])
+    monkeypatch.setattr(_mod("drive_list").gdrive, "list_files", files)
+    result = await session.invoke("drive", {"action": "list", "limit": 2})
+    assert result["ok"] is True and result["count"] == 1 and result["files"][0]["name"] == "test.txt"
+    files.assert_called_once_with("test-folder", 2, False)
+
+
+@pytest.mark.asyncio
+async def test_music_and_media_status(session, monkeypatch):
+    """Real audio family dispatch through Live to a fake download and speaker."""
+    play, stop = _mod("play_music"), _mod("stop_music")
+    monkeypatch.setattr(stop, "_tv_entity", lambda: "")
+    search = MagicMock(return_value={"ok": True, "id": "track", "title": "Test track"})
+    monkeypatch.setattr(play.ytdlp, "search", search)
+    path = session.deps.instance_path / "sample.m4a"
+    download = MagicMock(return_value={"ok": True, "path": str(path)})
+    monkeypatch.setattr(play.ytdlp, "download_audio", download)
+    player = SimpleNamespace(
+        play=AsyncMock(return_value={"ok": True, "status": "playing", "title": "Test track"}),
+        pause_by_user=AsyncMock(return_value={"status": "paused"}),
+        resume_by_user=AsyncMock(return_value={"status": "resumed"}),
+        stop=AsyncMock(return_value={"status": "stopped"}),
+    )
+    monkeypatch.setattr(play, "PLAYER", player)
+    monkeypatch.setattr(stop, "PLAYER", player)
+    assert await session.invoke("music", {"action": "play", "query": "Test track"}) == {
+        "ok": True,
+        "status": "playing",
+        "title": "Test track",
+    }
+    search.assert_called_once_with("Test track", 900)
+    assert download.call_args.kwargs == {"transcode_mp3": False}
+    player.play.assert_awaited_once_with(session.deps, video_id="track", title="Test track", source_path=path)
+    assert (await session.invoke("media_task", {"action": "status"}))["status"] == "playing"
+    for action, status in (("pause", "paused"), ("resume", "resumed"), ("stop", "stopped")):
+        assert await session.invoke("music", {"action": action}) == {"ok": True, "status": status, status: ["speaker"]}
+    for method in (player.pause_by_user, player.resume_by_user, player.stop):
+        method.assert_awaited_once_with(session.deps)
+
+
+@pytest.mark.asyncio
+async def test_web_and_time(session):
+    """Bundled web schema uses the MCP adapter, whereas time resolves locally."""
+    web = session.clients["pollen_robotics_reachy_mini_search_tool"].call_tool
+    web.return_value = {"structured_content": {"results": [{"title": "Test", "url": "https://example.invalid"}]}}
+    assert await session.invoke(WEB, {"query": "synthetic weather", "max_results": 1}) == web.return_value
+    web.assert_awaited_once()
+    assert web.call_args.args[1] == {"query": "synthetic weather", "max_results": 1}
+    result = await session.invoke(CLOCK, {"timezone": "Asia/Taipei", "compare_timezone": "UTC"})
+    assert result["timezone"] == "Asia/Taipei" and result["compare_timezone"] == "UTC"
+    assert "error" in await session.invoke(CLOCK, {"timezone": "Test/Invalid"})
+    session.clients["pollen_robotics_reachy_mini_time_tool"].call_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_modes_record_summary_and_sleep(session, monkeypatch):
+    """Real mode, summary and sleep tools return valid continuations after handler changes."""
+    assert (await session.invoke("set_conversation_mode", {"mode": "group"}))["mode"] == "group"
+    assert (await session.invoke("set_conversation_mode", {"mode": "record"}))["mode"] == "record"
+    assert set(session.specs) == {"set_conversation_mode", "go_to_sleep", "summarize_conversation"}
+    assert "error" in await session.invoke("summarize_conversation", {"unexpected": True})
+    assert "error" in await session.invoke("head", {"action": "follow"})
+    session.deps.record_log.append(("user", "Synthetic note", 1.0))
+    summary = AsyncMock(return_value="Synthetic summary")
+    monkeypatch.setattr(_mod("summarize_conversation"), "summarize_record_log", summary)
+    assert await session.invoke("summarize_conversation", {}) == {
+        "summary_text": "Synthetic summary",
+        "speak_verbatim": True,
+        "lines": 1,
+    }
+    summary.assert_awaited_once_with(session.deps, client=None)
+    assert (await session.invoke("set_conversation_mode", {"mode": "one_on_one"}))["mode"] == "one_on_one"
+    assert "head" in session.specs and "summarize_conversation" not in session.specs
+    result = await session.invoke("go_to_sleep", {})
+    assert result["status"] == "sleeping_soon" and result["farewell_context"]["listening_stopped"] is True
+    assert session.bridge.farewell_requested
+    session.deps.begin_sleep.assert_called_once()
+    session.deps.go_to_sleep.assert_not_called()  # The handler owns the post-farewell pose.

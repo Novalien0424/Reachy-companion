@@ -40,7 +40,7 @@ def test_defaults_are_generic_never_operator_derived():
     assert settings.confirm_ttl_s() == 90.0
     assert settings.home_probe_timeout_s() == 1.5
     assert settings.home_cache_ttl_s() == 30.0
-    assert settings.image_model() == "gpt-image-1"
+    assert settings.image_model() == "gpt-image-2.6-sunburst"
 
 
 def test_identifier_path_and_script_keys_all_default_to_empty():

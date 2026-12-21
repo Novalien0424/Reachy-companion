@@ -890,9 +890,11 @@ async def _cast_prepared_url(url: str | None, title: str, *, confirm_cast: bool 
         return {"ok": False, "url": url, "title": title, "error": "the TV did not accept the video"}
     if confirm_cast:
         # 2026-08-24: dispatch is not display (operator saw "success" on a dark
-        # TV). Session-starting casts verify the target; a mid-trip skip keeps
-        # its 0.3 s path — the TV is already playing when a skip makes sense.
-        check = await confirm_cast_started(entity, timeout_s=settings.cast_confirm_timeout_s())
+        # TV). Verify the requested clip, including skips when the receiver may
+        # still be playing the previous one.
+        check = await confirm_cast_started(
+            entity, timeout_s=settings.cast_confirm_timeout_s(), expected_content_id=url
+        )
         if check["confirmed"] is False:
             return {**tv_not_responding(check["state"]), "url": url, "title": title}
     return {"ok": True, "url": url, "title": title, "error": None}

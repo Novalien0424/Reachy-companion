@@ -243,10 +243,14 @@ def run(
 
     start_index_refresh()
 
-    logger.info(
-        "Configured OpenAI realtime backend, transcription language: %s",
-        runtime_config.REALTIME_TRANSCRIPTION_LANGUAGE,
-    )
+    use_live = env_bool("REACHY_LIVE_ENABLED", False)
+    if use_live:
+        logger.info("Configured OpenAI Live with on-device media")
+    else:
+        logger.info(
+            "Configured OpenAI realtime backend, transcription language: %s",
+            runtime_config.REALTIME_TRANSCRIPTION_LANGUAGE,
+        )
 
     from reachy_companion.console import LocalStream
     from reachy_companion.tools.core_tools import ToolDependencies, initialize_tools
@@ -297,14 +301,15 @@ def run(
         rebuilds handlers through this same factory, so the settings UI cannot
         resurrect the Hugging Face backend behind our back.
         """
-        from reachy_companion.openai_realtime import OpenAIRealtimeHandler, realtime_model
+        if use_live:
+            from reachy_companion.live.handler import LiveHandler
 
-        logger.info("Using OpenAI realtime handler (model %s)", realtime_model())
-        handler = OpenAIRealtimeHandler(
-            deps,
-            instance_path=instance_path,
-            startup_voice=startup_voice,
-        )
+            handler: LiveHandler | OpenAIRealtimeHandler = LiveHandler(deps, instance_path)
+        else:
+            from reachy_companion.openai_realtime import OpenAIRealtimeHandler, realtime_model
+
+            logger.info("Using OpenAI realtime handler (model %s)", realtime_model())
+            handler = OpenAIRealtimeHandler(deps, instance_path=instance_path, startup_voice=startup_voice)
         # The mode switch reaches the live handler through deps; the rewire here
         # (not at deps construction) is what keeps the seam correct across
         # handler rebuilds by the settings UI (voice changes).
@@ -528,6 +533,10 @@ def run(
     robot.enable_wobbling()
 
     timeout_minutes = resolve_app_timeout_minutes()
+    if use_live:
+        # Live charges even during silence. Preserve a shorter configured timeout.
+        live_limit = env_int("LIVE_IDLE_MINUTES", 5, lo=1, hi=60)
+        timeout_minutes = min(timeout_minutes or live_limit, live_limit)
     if timeout_minutes is not None:
         _start_inactivity_timeout_thread(timeout_minutes, stream_manager, logger, app_stop_event, run_lifecycle_sleep)
 

@@ -10,6 +10,7 @@ the model as tool output, exactly like `tools/home_control.py` does.
 """
 
 from __future__ import annotations
+import math
 import time
 import asyncio
 import logging
@@ -117,7 +118,13 @@ async def ha_get_state(entity_id: str, timeout_s: float = 15.0) -> Dict[str, Any
     return await _request("GET", f"/api/states/{_segment(entity_id)}", None, timeout_s)
 
 
-async def confirm_cast_started(entity_id: str, *, timeout_s: float) -> Dict[str, Any]:
+async def confirm_cast_started(
+    entity_id: str,
+    *,
+    timeout_s: float,
+    expected_youtube_id: str | None = None,
+    expected_content_id: str | None = None,
+) -> Dict[str, Any]:
     """Poll the cast target until it shows playback, or report what it showed.
 
     2026-08-24, operator report: every cast tool answered "casting" the moment
@@ -128,24 +135,67 @@ async def confirm_cast_started(entity_id: str, *, timeout_s: float) -> Dict[str,
 
     Returns ``{"confirmed": True | False | None, "state": <last seen or None>}``.
     ``None`` means unverifiable (no cast entity configured, or verification
-    disabled with a non-positive timeout) — callers keep the legacy behavior.
+    disabled with a non-positive timeout). Generic casts can keep their
+    dispatch-only behavior; YouTube callers report the unverified launch.
+    For YouTube, the verdict also carries ``matched``: the last readable
+    receiver state identifies the requested video in a controllable state.
+    The receiver can report buffering indefinitely, so confirmation requires
+    playing or an increase in raw receiver position across matching reads.
+    NAS uses the same playback evidence with its exact content URL.
+    Still images use a separate acknowledgement check.
     """
     if not entity_id or timeout_s <= 0:
         return {"confirmed": None, "state": None}
     deadline = time.monotonic() + timeout_s
     last_state: str | None = None
+    matched = False
+    previous_position: float | None = None
+    expected = expected_youtube_id if expected_youtube_id is not None else expected_content_id
     while True:
-        result = await ha_get_state(entity_id, timeout_s=10.0)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = await asyncio.wait_for(
+                ha_get_state(entity_id, timeout_s=min(10.0, remaining)), timeout=remaining
+            )
+        except TimeoutError:
+            break
         if result.get("ok"):
             payload = result.get("result")
             state = payload.get("state") if isinstance(payload, dict) else None
             last_state = str(state) if state else "unknown"
-            if last_state in _CAST_ACTIVE_STATES:
+            if expected is not None:
+                matched = last_state in _PLAYBACK_STATES and media_content_id(result) == expected
+                if matched:
+                    # Leave cold launch its full window, bound a stuck matching receiver.
+                    deadline = min(deadline, time.monotonic() + 15.0)
+                position = _raw_media_position_s(result) if matched and last_state in _MOVING_STATES else None
+                if position is not None and (position < 0 or not math.isfinite(position)):
+                    position = None
+                if matched and (
+                    last_state == "playing"
+                    or (position is not None and previous_position is not None and position > previous_position)
+                ):
+                    return {"confirmed": True, "state": last_state, "matched": True}
+                previous_position = position
+            elif last_state in _CAST_ACTIVE_STATES:
                 return {"confirmed": True, "state": last_state}
-        if time.monotonic() >= deadline:
-            logger.info("cast unconfirmed: target state stayed %s", redact.ident(last_state or "unreadable"))
-            return {"confirmed": False, "state": last_state}
-        await asyncio.sleep(_CAST_POLL_S)
+            # A cold receiver may take tens of seconds to launch. HA cannot
+            # deliver commands to a receiver offline since before dispatch.
+            if last_state == "unavailable" and isinstance(payload, dict):
+                try:
+                    changed = datetime.fromisoformat(str(payload.get("last_changed")))
+                    if (datetime.now(timezone.utc) - changed).total_seconds() >= 60:
+                        break
+                except (TypeError, ValueError):
+                    pass  # Missing/naive timestamps provide no evidence of age.
+        await asyncio.sleep(min(_CAST_POLL_S, max(0.0, deadline - time.monotonic())))
+    logger.info("cast unconfirmed: target state stayed %s", redact.ident(last_state or "unreadable"))
+    verdict: Dict[str, Any] = {"confirmed": False, "state": last_state}
+    if expected is not None:
+        verdict["matched"] = matched
+    return verdict
 
 
 # States with something on screen that a stop can end. "on" and "casting" are not
@@ -171,12 +221,8 @@ def media_state_and_title(reply: Dict[str, Any]) -> tuple[str, str | None]:
     return str(payload.get("state") or "unknown"), (str(title) if title else None)
 
 
-def media_position_s(reply: Dict[str, Any], now: datetime | None = None) -> float | None:
-    """Return where the TV is in its video, in seconds, from one state read; None when it does not say.
-
-    HA reports `media_position` as of `media_position_updated_at`. Paused, that
-    is where it is; playing, the time since then is added.
-    """
+def _raw_media_position_s(reply: Dict[str, Any]) -> float | None:
+    """Read the position the receiver actually reported."""
     payload = reply.get("result") if reply.get("ok") else None
     if not isinstance(payload, dict) or not isinstance(payload.get("attributes"), dict):
         return None
@@ -184,6 +230,20 @@ def media_position_s(reply: Dict[str, Any], now: datetime | None = None) -> floa
     position = attributes.get("media_position")
     if not isinstance(position, (int, float)) or isinstance(position, bool):
         return None
+    return float(position)
+
+
+def media_position_s(reply: Dict[str, Any], now: datetime | None = None) -> float | None:
+    """Return where the TV is in its video, in seconds, from one state read; None when it does not say.
+
+    HA reports `media_position` as of `media_position_updated_at`. Paused, that
+    is where it is; playing, the time since then is added.
+    """
+    position = _raw_media_position_s(reply)
+    if position is None:
+        return None
+    payload = reply["result"]
+    attributes = payload["attributes"]
     if payload.get("state") not in _MOVING_STATES:
         return max(0.0, float(position))
     updated = attributes.get("media_position_updated_at")
@@ -382,10 +442,12 @@ async def recast_from_bookmark(entity_id: str, mark: Dict[str, Any]) -> Dict[str
     Returns ``{"result": ..., "title": ..., "state": ..., "from": ...}``:
     ``resumed`` (``from`` is ``where it stopped`` or ``the beginning``, or None
     when the TV reports no position), ``recast_failed`` (HA refused the
-    script) or ``not_started`` (the TV shows no playback).
+    script), ``not_started`` (the TV has not reported the requested media),
+    or ``playback_unconfirmed`` (YouTube was sent without playback evidence).
     """
     title = mark.get("title")
-    if mark.get("kind") == "youtube":
+    youtube = mark.get("kind") == "youtube"
+    if youtube:
         script, fields = settings.ha_script_youtube(), {"youtube_id": mark.get("recast")}
     else:
         script, fields = settings.ha_script_video_url(), {"url": mark.get("recast"), "title": title or ""}
@@ -395,9 +457,28 @@ async def recast_from_bookmark(entity_id: str, mark: Dict[str, Any]) -> Dict[str
     if not cast.get("ok"):
         logger.info("TV resume from the kept place: the cast script answered %s", cast.get("status_code") or "no reply")
         return {"result": "recast_failed", "title": title, "state": None, "from": None}
-    check = await confirm_cast_started(entity_id, timeout_s=settings.cast_confirm_timeout_s())
+    content_id = str(mark.get("recast") or "")
+    check = await confirm_cast_started(
+        entity_id,
+        timeout_s=settings.cast_confirm_timeout_s(),
+        expected_youtube_id=content_id if youtube else None,
+        expected_content_id=content_id if not youtube else None,
+    )
+    if youtube and check["confirmed"] is not True:
+        unconfirmed = youtube_cast_unconfirmed(check)
+        return {
+            "result": "playback_unconfirmed" if unconfirmed["status"] == "playback_unconfirmed" else "not_started",
+            "title": title,
+            "state": check["state"],
+            "from": None,
+            "matched": check.get("matched", False),
+            "error": f"{unconfirmed['error']} The saved position could not be restored.",
+        }
     if check["confirmed"] is False:
-        return {"result": "not_started", "title": title, "state": check["state"], "from": None}
+        return {
+            "result": "not_started", "title": title, "state": check["state"], "from": None,
+            "error": tv_not_responding(check["state"])["error"],
+        }
     target = float(mark.get("position_s") or 0.0)
     landed: bool | None = True
     if target >= _SEEK_MIN_S:
@@ -417,13 +498,47 @@ async def recast_from_bookmark(entity_id: str, mark: Dict[str, Any]) -> Dict[str
 
 def tv_not_responding(state: str | None) -> Dict[str, Any]:
     """Return the honest tool result for a dispatched cast the TV never picked up."""
+    error = (
+        "the cast was sent, but the TV shows no playback; it may be off or offline. Say the picture "
+        "probably did not come up and ask them to check that the TV is on, then try again; do not say "
+        "it is playing."
+    )
+    if state in _CAST_ACTIVE_STATES:
+        error = (
+            "The cast was sent, but the TV has not reported the requested media. It may still show an earlier "
+            "item. Ask whether the requested picture appeared; do not say it is playing or cast it again automatically."
+        )
     return {
         "ok": False,
         "status": "tv_not_responding",
         "tv_state": state or "unknown",
-        "error": (
-            "the cast was sent, but the TV shows no playback; it may be off or offline. Say the picture "
-            "probably did not come up and ask them to check that the TV is on, then try again; do not say "
-            "it is playing."
-        ),
+        "error": error,
     }
+
+
+def youtube_cast_unconfirmed(check: Dict[str, Any]) -> Dict[str, Any]:
+    """Describe the requested YouTube cast without claiming playback started."""
+    state = check["state"]
+    if check.get("matched"):
+        return {
+            "ok": False,
+            "status": "playback_unconfirmed",
+            "tv_state": state,
+            "matched": True,
+            "error": (
+                "The requested YouTube video is loaded on the TV, but playback has not been confirmed. "
+                "The receiver has yet to report playing or an advancing position. Ask whether the picture "
+                "is moving; the video can still be paused or stopped. Do not cast it again automatically."
+            ),
+        }
+    if check["confirmed"] is None:
+        return {
+            "ok": False,
+            "status": "playback_unconfirmed",
+            "tv_state": "unknown",
+            "error": (
+                "The YouTube cast was sent, but TV verification is unavailable. Ask whether the picture appeared; "
+                "do not say it is playing or cast it again automatically."
+            ),
+        }
+    return tv_not_responding(state)

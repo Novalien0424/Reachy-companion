@@ -375,7 +375,7 @@ def home_networks() -> List[Any]:
 
 def image_model() -> str:
     """OpenAI Images model used by show_on_tv."""
-    return env_str("HANOVA_IMAGE_MODEL", "gpt-image-1")
+    return env_str("HANOVA_IMAGE_MODEL", "gpt-image-2.6-sunburst")
 
 
 # --- media mount readiness (R6, review finding 11) -------------------------

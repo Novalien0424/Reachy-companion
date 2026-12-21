@@ -144,7 +144,8 @@ label {
   letter-spacing: 0.2px;
 }
 input[type="password"],
-input[type="text"] {
+input[type="text"],
+#live-voice-select {
   width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -152,6 +153,10 @@ input[type="text"] {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text);
   transition: border 0.15s ease, box-shadow 0.15s ease;
+}
+#live-voice-select option {
+  background: var(--bg);
+  color: var(--text);
 }
 input:focus {
   border-color: rgba(94, 240, 193, 0.7);
@@ -202,6 +207,41 @@ button.ghost:hover { border-color: rgba(94, 240, 193, 0.4); }
 .status.ok { color: var(--ok); }
 .status.warn { color: var(--warn); }
 .status.error { color: var(--error); }
+
+.live-backend #loading,
+.live-backend #configured,
+.live-backend #form-panel {
+  display: none;
+}
+#live-camera-panel.is-sharing,
+#live-camera-panel.is-unknown {
+  border-color: var(--error);
+}
+#live-camera-panel.is-sharing #live-camera-state,
+#live-camera-panel.is-unknown #live-camera-state {
+  background: rgba(255, 92, 112, 0.16);
+  color: var(--error);
+  border-color: var(--error);
+}
+#live-camera-countdown {
+  font-size: 1.4rem;
+  color: var(--error);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#live-camera-stop:not(:disabled) {
+  border-color: var(--error);
+  color: var(--error);
+}
+#live-camera-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+  transform: none;
+}
+#live-camera-message {
+  margin-top: 12px;
+}
 
 @media (max-width: 760px) {
   .hero h1 { font-size: 26px; }

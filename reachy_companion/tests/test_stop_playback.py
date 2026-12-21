@@ -184,7 +184,11 @@ class _ReplayTV:
             self.state, self.position = "playing", 0.0
         return {"ok": True, "result": []}
 
-    async def confirm(self, entity_id: str, *, timeout_s: float) -> Dict[str, Any]:
+    async def confirm(self, entity_id: str, *, timeout_s: float, expected_youtube_id=None,
+                      expected_content_id=None) -> Dict[str, Any]:
+        script_fields = self.scripts[-1][1]
+        assert expected_youtube_id == script_fields.get("youtube_id")
+        assert expected_content_id == script_fields.get("url")
         return {"confirmed": self.state == "playing", "state": self.state}
 
     async def call_service(self, domain: str, service: str, data: Dict[str, Any], timeout_s: float = 30.0):
@@ -240,6 +244,23 @@ async def test_a_youtube_place_is_recast_through_the_youtube_script_and_seeked(r
     out = await ha_client.recast_from_bookmark("SENTINEL_TV_ENTITY", _YOUTUBE_MARK)
     assert fake.scripts == [("tv_show_youtube", {"youtube_id": "vid123", "entity_id": "SENTINEL_TV_ENTITY"})]
     assert out["result"] == "resumed" and out["from"] == "where it stopped" and fake.seeks == [60.0]
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_youtube_recast_does_not_seek(replay, monkeypatch):
+    """A receiver stuck buffering cannot honestly promise the bookmarked position."""
+    fake = replay()
+
+    async def loaded(entity_id, *, timeout_s, expected_youtube_id, expected_content_id):
+        assert expected_youtube_id == "vid123"
+        assert expected_content_id is None
+        return {"confirmed": False, "state": "buffering", "matched": True}
+
+    monkeypatch.setattr(ha_client, "confirm_cast_started", loaded)
+    out = await ha_client.recast_from_bookmark("SENTINEL_TV_ENTITY", _YOUTUBE_MARK)
+    assert out["result"] == "playback_unconfirmed" and out["matched"]
+    assert out["from"] is None and fake.seeks == []
+    assert len(fake.scripts) == 1
 
 
 @pytest.mark.asyncio
@@ -781,6 +802,22 @@ async def test_a_kept_place_that_restarted_says_from_the_beginning(halves, monke
     _keep()
     out = await ResumePlayback()(deps=None)
     assert out["ok"] is True and out["from"] == "the beginning"
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_youtube_recast_is_controllable_but_reported_unconfirmed(halves, monkeypatch):
+    """Consume the bookmark when the requested video is loaded for control."""
+    _keep("youtube", "vid123")
+    marks = _resume_from(halves, monkeypatch, {
+        "result": "playback_unconfirmed", "title": "Clip", "state": "buffering", "from": None,
+        "matched": True, "error": "The requested video is loaded, but playback has not been confirmed.",
+    })
+    out = await ResumePlayback()(deps=None)
+    assert out["ok"] is False and out["status"] == "playback_unconfirmed"
+    assert "playback has not been confirmed" in out["error"]
+    assert len(marks) == 1
+    assert tv_session.now_playing()["recast"] == "vid123"
+    assert tv_session.bookmark() is None
 
 
 @pytest.mark.asyncio

@@ -79,7 +79,10 @@ def search(query: str, max_duration_s: int | None = None) -> Dict[str, Any]:
     if max_duration_s:
         match_filter = f"duration > 30 & duration < {int(max_duration_s)} & !is_live"
 
-    cmd = _ytdlp_argv() + [
+    # The Cast receiver resolves its own formats. Requiring a locally
+    # downloadable stream rejects videos the YouTube app can play.
+    video_options = ["--flat-playlist"] if max_duration_s is None else []
+    cmd = _ytdlp_argv() + video_options + [
         "--default-search",
         f"ytsearch{settings.ytdlp_search_n()}:",
         "--match-filter",
@@ -92,6 +95,7 @@ def search(query: str, max_duration_s: int | None = None) -> Dict[str, Any]:
         "--skip-download",
         "--no-warnings",
         "--quiet",
+        "--",
         query,
     ]
     timeout_s = settings.ytdlp_timeout_s()

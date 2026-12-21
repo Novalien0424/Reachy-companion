@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "LIVE-1412-ROOM",
+      "behavior": "GPT-Live requires direct address on each request while ongoing work survives normal room speech. A named stop interrupts.",
+      "verification": "Use two simultaneous speakers in the room. Check the physical speaker, accepted job count, pause, resume, named stop, next clip, natural ending and YouTube progression.",
+      "state": "planned",
+      "evidence": "2026-12-21. Companion 1.43.0. Synthetic spoken NAS play, pause, resume, next and stop passed on the Streamer. An unaddressed stop left playback and an image request alone. One generated PNG matched the receiver. YouTube remained buffering at zero. See docs/live-tests.md.",
+      "next": "Verify the physical YouTube picture and natural clip end. Measure missed names, false replies and interruption latency in a real group."
+    },
+    {
       "id": "DEMO-1",
       "behavior": "Multi-turn natural Chinese conversation on gpt-realtime-2.1; user can interrupt Reachy mid-speech; a natural ~1s mid-sentence pause does not trigger a premature response",
       "verification": "Live run on robot: 5-turn Chinese conversation incl. one barge-in and one ~1s mid-sentence pause",

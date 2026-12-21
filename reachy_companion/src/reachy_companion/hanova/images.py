@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 # Landscape, because it lands on a television.
 _IMAGE_SIZE = "1536x1024"
+_IMAGE_QUALITY = "medium"
+_IMAGE_TIMEOUT_S = 180.0
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def build_client() -> Any | None:
@@ -43,7 +46,8 @@ def build_client() -> Any | None:
     try:
         from openai import AsyncOpenAI
 
-        return AsyncOpenAI(api_key=api_key)
+        # A retry after a lost response could generate and bill a second image.
+        return AsyncOpenAI(api_key=api_key, max_retries=0, timeout=_IMAGE_TIMEOUT_S)
     except Exception:  # noqa: BLE001 - a missing SDK must not raise here
         logger.warning("Could not build an OpenAI client for image generation.")
         return None
@@ -61,6 +65,8 @@ async def generate_image(prompt: str, dest_dir: Path) -> Dict[str, Any]:
                 model=settings.image_model(),
                 prompt=prompt,
                 size=_IMAGE_SIZE,
+                quality=_IMAGE_QUALITY,
+                output_format="png",
                 n=1,
             )
     except Exception as exc:  # noqa: BLE001 - an API failure is tool output
@@ -71,12 +77,14 @@ async def generate_image(prompt: str, dest_dir: Path) -> Dict[str, Any]:
             "ok": False,
             "path": None,
             "filename": None,
-            "error": "the picture could not be generated right now",
+            "error": "the image request failed; ask before attempting another paid generation",
         }
 
     try:
         encoded = response.data[0].b64_json
-        raw = base64.b64decode(encoded)
+        raw = base64.b64decode(encoded, validate=True)
+        if not raw.startswith(_PNG_SIGNATURE):
+            raise ValueError("the response is not a PNG")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Image response could not be decoded: %s", redact.error(exc))
         return {"ok": False, "path": None, "filename": None, "error": "the image response was unreadable"}

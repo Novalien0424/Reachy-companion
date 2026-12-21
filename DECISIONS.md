@@ -3275,3 +3275,134 @@ Shipped as 1.40.0.
   microphone during playback, and the next candidate is an on-device keyword
   spotter, a new dependency and a separate decision.
 
+
+## D-051 — GPT-Live on the household Wireless robot (2026-12-20)
+
+The owner authorized direct POC deployment with a US$5 test budget. This
+supersedes D-049 for the household installation. Companion 1.41.0 selects
+`gpt-live-1.2` when `REACHY_LIVE_ENABLED=true`. The Realtime implementation
+remains available through the same app. See [Live controls and rollback](docs/live.md).
+
+One on-robot WebRTC connection carries the SDK's microphone, speaker return,
+optional H.264 video and session events. The voice model handles timing and
+visual conversation. GPT-6 Luna handles Responses delegation with validated
+local functions. The conversation prompt keeps Taiwan Mandarin and the
+operator's conversational traits. A separate backend prompt governs tools.
+Withhold email sending, Drive writes, face enrollment and arbitrary extra
+MCP operations until the associated local controls are ready. The household
+default stays group. A local operator may enable video in solo mode for up to
+120 seconds. A fresh explicit still request is separate from video consent.
+
+The original SDK sounds accompany wake and sleep. Use Bailin and the existing
+on-device VoiceFX preset for speech. Voice choice is independent of the legacy
+persona. A voice change reopens the session. The default Live inactivity limit
+is five minutes, subject to a shorter configured timeout.
+
+**Evidence.** The robot was physically reachable, using daemon and SDK 1.13.0.
+The local camera reader produced no samples until its stalled playback clock
+was bypassed. Companion now recovers that reader without changing the daemon.
+A real visual test correctly selected the brighter half of the camera image,
+checked on-device. The final managed trial connected in group mode, switched
+to solo with sharing off, sent 55 frames and 570 H.264 RTP buffers in 11
+seconds, and revoked video on return to group. Both session updates were
+acknowledged. The SDK sent and played 16 kHz audio with VoiceFX enabled.
+Live confirmed closure at 20 seconds with no command or validation errors.
+Hardware trials blocked tool execution. A separate controlled delegation test
+exercised a time-tool round trip. Real household actions, interruptions in a
+busy room and subjective sound quality remain unverified.
+
+The installed wheel SHA-256 was
+`120e773bb4d735452062b3a9011d6f502c4b1cabfe1f7f9cbd7f459a9dbee9fb`.
+All 116 Python modules and 32 static assets matched. Only the Live switch and
+voice were added to the robot's instance configuration. The previous wheel
+and private configuration backup remain on the robot. Companion is selected
+for startup and was left stopped after testing.
+
+Offline checks passed 2,318 tests with 31 skipped. The run excluded
+`tests/test_hanova_integration.py` to keep Claude skills untouched. The Live
+subset passed 41 tests. See the [study](docs/plans/2026-12-20-gpt-live-1.2.md)
+and [evaluation plan](docs/plans/2026-12-20-gpt-live-evaluation.md) for the
+baseline and remaining in-room experiments.
+
+## D-052 — Live conversation and media compatibility (2026-12-20)
+
+Deployed 1.41.1 and then 1.41.2 on the household Wireless device. The
+1.41.2 wheel SHA-256 is
+`3c8a4cc03bf39ea517a1a3d97688b2e2c939f582feccc4b5ec361e15b144fd03`.
+The app's shared dependencies, Home Assistant setup and robot settings were
+preserved. The 1.41.0 and 1.41.1 wheels are available for rollback.
+
+Keep the conversational prompt brief. Join delayed input fragments, yield
+on explicit caller corrections, and use the on-device clock for time zones.
+Keep the initiating reply across TV transitions. Recheck an active TV for
+natural endings and wait for fresh caller consent after an archive miss.
+YouTube casting needs metadata, so the receiver handles stream selection.
+A receiver already unavailable for a minute can report failure early.
+
+The [test report](docs/live-tests.md) distinguishes measured conversation,
+actual service calls, local decoding and simulated media controls. The final
+managed run sent 40 camera frames in eight seconds, carried real 16 kHz
+audio in both directions, acknowledged both mode changes and closed cleanly.
+The app was left stopped with its startup selection intact.
+
+## D-053 — Native Live speech and separate permissions (2026-12-20)
+
+In 1.42.0, remove local transcript-based playback decisions and correction
+keywords in all Live modes. Let GPT-Live decide when to yield, continue,
+or wait. Group and record silence now depend on the model following the
+[Live prompt](https://developers.openai.com/api/docs/guides/live-prompting).
+Keep explicit operator controls, camera revocation, mode restrictions,
+tool permission checks and visit-memory eligibility local. Hands-free
+video sharing still requires a fresh grant from the controls.
+
+Keep the 24 kHz VoiceFX chain before the SDK speaker resampler. On Wireless,
+decoded silence after speech often measured one PCM16 unit. Treating every
+nonzero value as speech held the speaking indicator open. In 1.42.1,
+peaks of at most three units count as idle for filter draining. The
+pipeline retains a 40 ms lead-in. A quiet 40 ms tone at amplitude 20 passes
+with and without effects. The [trial log](docs/live-tests.md) records
+the on-robot results and the limits of the controlled tests.
+
+The 1.42.1 wheel SHA-256 is
+`cc3a09485e5b2f6913d316434c85ea0b37daea51fe2af7d559dfc73f0955ac07`.
+The previous stable 1.41.2 wheel and private configuration snapshot
+remain on the robot. No changes to the shared SDK or daemon.
+
+## D-054 — Reachy Cast target on the replacement Streamer (2026-12-20)
+
+The new Google TV Streamer was identified by matching the Cast discovery
+UUID to the Home Assistant Cast integration. The Chromecast HD was offline.
+Point Reachy's `HANOVA_CAST_ENTITY` and the matching `HA_ENTITIES` TV entry
+at the Streamer. The three script config API updates use a fixed target
+when the explicit entity matches that Streamer and retain their old
+default otherwise. The YouTube retry also reads the chosen receiver.
+All three scripts and the robot settings passed read-back. The private
+robot backup under `~/.local/state/reachy-companion/live-1410/cast-streamer-20261220`
+contains the original and staged configuration. Compare them before any
+rollback to preserve subsequent household edits. No app rebuild was needed.
+
+The [hardware test](docs/live-tests.md) confirmed direct MP4 progression
+and transport controls. YouTube still needs independent evidence of motion.
+
+## D-055 — Direct address for every Live request (2026-12-21)
+
+The operator’s shared-room rule supersedes D-053 on spontaneous speech and
+interruptions in all Live modes. The robot admits a named reply or the result
+of accepted work. GPT-Live-1.2 controls timing inside that reply. The local
+guard requires a new name before a new delegation. Preserve work over
+bystander speech and use an explicit named stop for cancellation. A camera
+privacy revocation still works without a name. Session shutdown, sleep,
+operator controls and permission revocations remain authoritative.
+
+A request belongs to its accepted delegation. A long media job belongs to
+the session, with one launch slot, separate completion and no automatic
+retry. Transport controls may use a bounded second transcription of short
+speech when primary captions miss the command. This adds processing cost,
+latency and potential bystander audio. It cannot authorize general work.
+The [operating guide](docs/live.md) explains the opt-out and the
+[trial report](docs/live-tests.md) records failures and residual limits.
+
+Installed Companion 1.43.0 from wheel SHA-256
+`40281ad05f11f29353743cc19e34b9812bc19d3a53ae8723a150dc5ecd7b3eb0`.
+The robot retained the 1.42.1 rollback wheel and a private instance backup.
+The shared SDK remained 1.13.0 and the install added no dependency conflicts.

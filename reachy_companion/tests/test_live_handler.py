@@ -1,0 +1,231 @@
+"""Check Live media boundaries without connecting to any devices or services."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import Mock, AsyncMock
+
+import numpy as np
+import pytest
+
+from reachy_companion.live import handler as live
+from reachy_companion.tools.core_tools import ToolDependencies
+
+
+def test_camera_letterbox_and_wireless_fast_path():
+    """Keep BGR order, aspect ratio, and exactly one packed frame."""
+    for w, h in [(1280, 720), (640, 360), (400, 300)]:
+        frame = np.full((h, w, 3), [20, 60, 120], dtype=np.uint8)
+        data = live.camera_frame(SimpleNamespace(get_frame=lambda: frame))
+        result = np.frombuffer(data, np.uint8).reshape(360, 640, 3)
+        assert list(result[180, 320]) == [20, 60, 120]
+        assert not result[:, :80].any() if h == 300 else result.all()
+
+
+def test_sdk_clock_workaround_only_restarts_stalled_local_reader():
+    """Keep a healthy SDK reader running."""
+    camera = type("GStreamerCamera", (), {})()
+    camera.open, camera.close = Mock(), Mock()
+    sink = camera._appsink_video = Mock()
+    sink.get_property.return_value.get_value.return_value = 9
+    media = SimpleNamespace(camera=camera)
+    live.prepare_camera(media)
+    camera.close.assert_not_called()
+    sink.get_property.return_value.get_value.return_value = 0
+    live.prepare_camera(media)
+    camera.close.assert_called_once()
+    sink.set_property.assert_called_once_with("sync", False)
+    camera.open.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_session_lifecycle_and_camera_lease(monkeypatch):
+    """An idle camera sends nothing, mode switches and close revoke access."""
+    monkeypatch.setenv("OPENAI_API_KEY", "unit-test")
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "false")
+    monkeypatch.setattr(live.music_hooks, "on_session_started", AsyncMock(return_value=1))
+    monkeypatch.setattr(live.music_hooks, "on_session_shutdown", AsyncMock())
+    monkeypatch.setattr(live.LiveDelegation, "config", lambda self: {"responses": {"tools": []}})
+    monkeypatch.setattr(live, "build_instructions", lambda *args: "目前模式：test## Delegation policy")
+    frame = np.ones((360, 640, 3), dtype=np.uint8)
+    media = SimpleNamespace(get_frame=Mock(return_value=frame))
+    deps = ToolDependencies(SimpleNamespace(media=media), Mock(), camera_enabled=True)
+    handler = live.LiveHandler(deps)
+    peer = Mock(events=asyncio.Queue(), frames=0, packets=0, video_active=False)
+    peer.set_video.side_effect = lambda enabled: setattr(peer, "video_active", enabled)
+    peer.connect = AsyncMock()
+    peer.send = AsyncMock()
+    monkeypatch.setattr(live, "LivePeer", lambda on_audio: peer)
+    peer.events.put_nowait({"type": "session.started"})
+    task = asyncio.create_task(handler.start_up())
+    try:
+        async with asyncio.timeout(2):
+            while not handler.live_status()["connected"]:
+                await asyncio.sleep(0.01)
+        assert peer.connect.call_args.args[1]["store"] is False
+        assert not handler._can_act()
+        with pytest.raises(ValueError):
+            await handler.set_video_sharing(True)
+        await handler.set_conversation_mode("solo")
+        update = next(c.args[0] for c in peer.send.await_args_list if c.args[0]["type"] == "session.update")
+        assert update["session"]["delegation"] == {"type": "responses", "responses": {"tools": []}}
+        media.get_frame.assert_not_called()
+        await handler.set_video_sharing(True)
+        async with asyncio.timeout(2):
+            while not peer.video.called:
+                await asyncio.sleep(0.01)
+        await handler.set_conversation_mode("group")
+        assert not peer.video_active and not handler.live_status()["sharing"]
+        await handler.set_conversation_mode("solo")
+        assert not handler.live_status()["sharing"]
+        await handler.set_video_sharing(True)
+        await handler.receive((16000, np.ones(320, dtype=np.int16)))
+        assert handler._sent_audio == 1
+    finally:
+        peer.events.put_nowait({"type": "session.closed", "usage": {"seconds": 4}})
+        await asyncio.wait_for(task, 3)
+    assert handler._last_usage == 4 and handler.peer is None
+    assert not handler.live_status()["sharing"]
+    peer.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_youtube_miss_cannot_be_released_by_late_or_unrelated_input(monkeypatch):
+    """Require a new caller turn and explicit agreement before switching sources."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "one_on_one")
+    deps = ToolDependencies(None, Mock(), camera_enabled=False)
+    handler = live.LiveHandler(deps)
+    delegated = {"type": "session.delegation.created"}
+
+    async def line(text, start):
+        await handler._event(
+            {"type": "session.input_transcript.delta", "delta": text, "start_ms": start, "end_ms": start + 200}
+        )
+        await handler._event(delegated)
+
+    await line("瑞奇，查家裡的影片庫", 0)
+    deps.youtube_needs_consent = True
+    await line("YouTube", 200)
+    assert deps.youtube_needs_consent
+    await line("瑞奇，我還沒想好", 3000)
+    assert deps.youtube_needs_consent
+    await line("瑞奇，好啊", 6000)
+    assert not deps.youtube_needs_consent
+
+
+@pytest.mark.asyncio
+async def test_tv_refresh_observes_natural_end(monkeypatch):
+    """A naturally finished film eventually restores normal conversation."""
+    deps = ToolDependencies(None, Mock(), camera_enabled=False)
+    handler = live.LiveHandler(deps)
+    tv = live.tv_session
+    tv.reset_for_tests()
+    tv.mark_started("youtube")
+    monkeypatch.setattr(tv, "STALE_AFTER_S", 0.01)
+    monkeypatch.setattr(tv.settings, "cast_entity", lambda: "media_player.test")
+    monkeypatch.setattr(
+        tv.ha_client, "ha_get_state", AsyncMock(return_value={"ok": True, "result": {"state": "idle"}})
+    )
+    job = asyncio.create_task(handler._watch_tv())
+    try:
+        async with asyncio.timeout(1):
+            while tv.active():
+                await asyncio.sleep(0.01)
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+        tv.reset_for_tests()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode,tv", [("one_on_one", False), ("group", False), ("record", False), ("group", True)])
+async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, mode, tv):
+    """Room conversation cannot start a reply or cut off a named request."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", mode)
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
+    monkeypatch.setattr(live.music_hooks, "on_user_speech_candidate", Mock())
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    handler.peer = Mock(video_active=False)
+    handler._ready = True
+    handler.guard.set_tv(tv)
+    handler.player = Mock(speaking=False)
+    handler._emit_transcript = Mock()
+    handler._mark_activity = Mock()
+    packet = bytes([1, 0]) * 480
+    handler._audio(packet)
+    await handler._event({"type": "session.output_transcript.delta", "delta": "嗯"})
+    handler._emit_transcript.assert_not_called()
+    handler.player.feed.assert_not_called()
+
+    async def utter(text, start):
+        handler.on_local_speech(True)
+        await handler._event(
+            {"type": "session.input_transcript.delta", "delta": text, "start_ms": start, "end_ms": start + 800}
+        )
+        handler.on_local_speech(False)
+
+    await utter("我們去吃什麼", 0)
+    handler._audio(packet)
+    assert not handler._can_act()
+    handler.player.feed.assert_not_called()
+    live.music_hooks.on_user_speech_candidate.assert_not_called()
+    await utter("瑞奇，總結一下", 3000)
+    assert handler._can_act()
+    handler.player.speaking = True
+    handler._audio(packet)
+    await utter("停一下", 6000)
+    assert not handler._can_act()
+    handler._audio(packet)
+    assert handler.player.feed.call_count == 2
+    handler.player.reset.assert_not_called()
+    handler.player.speaking = False
+    handler._audio(packet)
+    assert handler.player.feed.call_count == 2
+    await utter("Richie, stop!", 9000)
+    handler.player.reset.assert_called_once()
+    handler._interrupt()
+    assert handler.player.reset.call_count == 2
+    await handler.set_conversation_mode("solo" if mode != "one_on_one" else "group")
+    assert not handler._can_act()
+
+
+@pytest.mark.asyncio
+async def test_voice_revocation_still_cuts_video_without_cutting_audio(monkeypatch):
+    """Revocation takes effect even with side effects disabled and no name cue."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "one_on_one")
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "false")
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    handler.player = Mock(speaking=True)
+    handler.set_video_sharing = AsyncMock()
+    await handler._event(
+        {"type": "session.input_transcript.delta", "delta": "停止分享畫面", "start_ms": 0, "end_ms": 500}
+    )
+    handler.set_video_sharing.assert_awaited_once_with(False)
+    handler.player.reset.assert_not_called()
+    assert not handler._can_act()
+
+
+@pytest.mark.asyncio
+async def test_named_stop_controls_receiver_once_without_model_call(monkeypatch):
+    """A stop can reach the receiver during a blocked render without a model tool call."""
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", "group")
+    monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
+    music = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(live, "get_tools", lambda: {"music": music})
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    handler._ready = True
+    handler.peer = Mock(video_active=False)
+    handler.player = Mock(speaking=True)
+    handler.tools = Mock(handle=AsyncMock())
+    handler.guard.input_delta("你先停一下", 0, 1000)
+    handler._check_stop()
+    handler.player.reset.assert_not_called()
+    handler.tools.cancel.assert_not_called()
+    handler.guard.input_delta("瑞奇，停止播放！", 3000, 4000)
+    handler._check_stop()
+    handler._check_stop()
+    await handler._stop_playback
+    music.assert_awaited_once_with(handler.deps, action="stop")
+    handler.player.reset.assert_called_once()
+    handler.tools.cancel.assert_called_once()
+    assert not handler.guard.claim()

@@ -1,0 +1,23 @@
+---
+name: reachy-mini-status
+description: Check whether the house Reachy Mini is reachable, which app the daemon manages or runs, and whether the installed Companion matches this checkout. Read-only diagnostics.
+---
+
+# Check the Wireless robot
+
+From the repo root, use Python 3.11+ with curl. Omit the flag for HTTP-only checks. Include it for deployment identity using the existing SSH key and known host.
+
+```sh
+python3 .agents/skills/reachy-mini-status/scripts/status.py --verify-package
+```
+
+The helper uses the Mac backend's settings loader. Process variables override the root `.env` for `REACHY_HOST` and `REACHY_SSH_USER`. Keep the address, credentials, raw status, and household data private. A reachability check needs no app launch, movement, media, or configuration changes.
+
+Interpret each observation independently.
+
+- A valid daemon response establishes connectivity. Look for Wireless true and both simulation flags false before identifying physical hardware. The daemon can answer while its backend is stopped or in error.
+- `installed` means the daemon lists `reachy_companion`. `startup` is the wake app selection. `current: null` means no managed app is active. It says nothing conclusive about sleep pose, power or a remote session.
+- `package` compares the installed distribution and entry point with `reachy_companion/pyproject.toml`, Python source hashes with the working tree, and recorded wheel SHA-256 with a same-version file in `dist/` when available. A null wheel result is inconclusive. These checks leave instance state out and cannot identify a Git commit uniquely.
+- Exit 1 means a check failed. Keep good observations, treat missing fields as unknown, and check `unverified`. Exit 0 can still report a mismatch or an absent app.
+
+For connection failures compare the configured address with `reachy-mini.local` on the home LAN. A failed ping alone is inconclusive. For route drift check the robot's `/openapi.json` on port 8000 against the [REST reference](https://huggingface.co/docs/reachy_mini/en/API/rest-api). The v1.13 daemon exposes `GET /api/apps/list-available/installed`. Use the [app guide](https://huggingface.co/docs/reachy_mini/en/SDK/apps) for lifecycle semantics. If SSH trust or key authentication fails, report package identity as unverified and preserve host checking.

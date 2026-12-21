@@ -1,0 +1,49 @@
+# GPT-Live on Reachy Mini
+
+The household Wireless robot runs Companion 1.43.0 with `gpt-live-1.2`. The robot's existing project API key authenticated both Live and delegated Responses calls. The Mac only forwards the settings page. It needs neither an OpenAI key nor permission to use its own camera or microphone.
+
+## Talk and share
+
+1. Start **Reachy Companion** from Reachy's dashboard, or wake it through its usual startup flow. The app starts in group mode. Try 「瑞奇，現在幾點？」. Say 「瑞奇，切換到一對一聊天模式」 to enable the camera controls. Use the name for every request, including follow-ups.
+2. On this Mac, run `python3 scripts/live_settings.py` from the repo. Keep the terminal open. The script uses the existing trusted SSH connection and opens [local settings](http://127.0.0.1:17860). It leaves the app lifecycle under the daemon's control.
+3. For continuous vision, click **Switch to solo** if needed. Check everyone in view agrees. Tick the consent box and click **Share camera for up to 120s**. Try 「瑞奇，我手上的紙現在是哪一面？」 Live receives the surrounding scene, including bystanders, and uses the current view for named questions.
+4. Click **Stop camera sharing** or say 「停止分享畫面」. Check the indicator says **Camera sharing off**. Switching to group, muting the microphone, sleep, disconnect and voice changes also stop video. Closing the browser or SSH tunnel alone does **not** revoke sharing. A fresh grant is required after 120 seconds. Stop the app to end the paid session.
+
+A one-off request such as 「瑞奇，拍一張，看看我手上拿什麼」 can authorize a single still without starting continuous sharing. The app checks for a recent explicit camera request in the input transcript. Recognition templates stay on Reachy. Shared images can still contain faces. Live uses `store: false`. This does not change [OpenAI abuse-monitoring retention](https://developers.openai.com/api/docs/guides/your-data).
+
+## Conversation timing
+
+Start each request with “Reachy”, “Richie”, “Ritchie”, 「瑞奇」 or a configured alias. The robot waits briefly for a request after a lone name. There is no open follow-up window. For example, after 「瑞奇，播家裡的影片」, say 「瑞奇，暫停播放」 and 「瑞奇，繼續播放」. To advance a NAS playlist, say 「瑞奇，播下一段」. Clips do not advance automatically.
+
+“Reachy, stop” or 「瑞奇，停一下」 clears queued speech and cancels local work. It also stops active Reachy playback. 「瑞奇，安靜」 is speech-only. A direct request to stop camera sharing can revoke consent even without the name. The operator retains mute, manual controls and shutdown. The robot can acknowledge completion of an earlier accepted job without another name.
+
+Live receives microphone audio while the visit is open, including nearby conversations. The local check limits speech and tool execution. It cannot isolate every speaker, remove overheard context from the model, or force Live to keep generating speech. In record mode room transcripts still feed the requested summary. Mute the microphone or stop the app for privacy.
+
+When a short local speech segment occurs during playback, speech or an active job, a missing name in the primary transcript can trigger a second check. It sends up to five seconds of the same microphone audio, which may include bystanders, to [GPT-Live-Transcribe](https://developers.openai.com/api/docs/models/gpt-live-transcribe) on the same OpenAI project. It costs $0.017 per minute of audio checked and can add several seconds. Only an exact named stop, pause, resume or next NAS clip can act through this path. A skip requires an unchanged playlist position and goes through the normal media queue. This check cannot authorize a new conversation or general tool use. The buffer stays in memory. Set `LIVE_CONTROL_RECOVERY=false` to disable the second check. It requires the local speech detector, the default transcription model and enabled actions. It is off in record mode.
+
+Use a brief pause before the name, especially with TV sound. A missed name fails closed. Repeat the complete named command if nothing happens. Check the receiver before repeating a launch. An operation already submitted to a device or image service may still finish after cancellation.
+
+## Sound
+
+The SDK plays its own `wake_up.wav` and `go_sleep.wav` when the corresponding motions run. Starting an already awake app may skip the wake sound. Live provides the words and voice. The robot applies its existing VoiceFX preset before playback, including a five-semitone pitch lift with duration preservation and a 2 ms comb filter and 250 Hz ring modulation. The preset is an approximation of the character in speech. The stock effects remain separate.
+
+In **Live voice**, choose a voice and click **Apply voice**. The selection persists as `LIVE_VOICE`. A change opens a new session and clears shared video. Bailin is the initial choice. To hear the underlying model alone, set `VOICEFX_ENABLED=false` in the robot's instance configuration and restart Companion. Hear the final reply in `artifacts/live/reachy-robot-voice.wav` and the full exchange in `artifacts/live/reachy-overlap.mp3`. The original comparison samples in this checkout are `artifacts/live/plain.wav` and `artifacts/live/robot.wav`. They contain the same generic greeting and are excluded from Git.
+
+## Conversation and playback testing
+
+See the [on-robot test notes](live-tests.md) for dialogue samples, tested skills and the remaining in-room checks. In this checkout `artifacts/live/bailin-dialogue.mp3` and `artifacts/live/tanyang-dialogue.mp3` combine the scripted caller with filtered output sent to the robot speaker. Neither includes microphone audio. The two voices generated their own replies.
+
+The Live time tool reads the robot's clock and `HANOVA_TZ` (default `Asia/Taipei`). A slow or unavailable time service no longer blocks ordinary clock questions. A video search sends an ID to the Cast YouTube app. A family-library miss requires another caller turn before changing sources. A receiver marked unavailable for at least a minute fails the post-dispatch check early. A reachable TV still gets its full startup window.
+
+### Google TV Streamer
+
+Reachy uses the new Google TV Streamer for TV controls and casting. The Home Assistant scripts for YouTube, video URLs and image URLs honor this explicit receiver. Their previous default still applies to callers that omit the target. The direct video test advanced and responded to transport controls. YouTube launched the requested ID but reported buffering at zero. The new checks require a matching video and either a playing state or increasing raw position. A matching YouTube video that stays in buffering is reported as unconfirmed after at most 15 more seconds. Companion does not automatically recast it.
+
+## Runtime and rollback
+
+- `REACHY_LIVE_ENABLED=true` selects Live at app startup. `REALTIME_MODEL` controls only the fallback. Set `REACHY_LIVE_ENABLED=false` and restart Companion to return to the prior conversation engine. A full package rollback can use the verified 1.42.1 wheel in the robot's private `~/.local/state/reachy-companion/live-1410/` directory. Preserve newer household files during rollback.
+- `REALTIME_DEFAULT_MODE=group` preserves the household's start mode. `LIVE_SPEECH_EAGERNESS` defaults to `medium`. `LIVE_IDLE_MINUTES` defaults to five minutes or the existing shorter timeout. Activity can extend a visit. This timer is **not a spending cap**.
+- [Published rates](https://developers.openai.com/api/docs/pricing) are US$0.05/minute for active audio including silence and $0.07/minute total during active video. [WebRTC startup](https://developers.openai.com/api/docs/guides/voice-latency-cost?api=live) normally bills a 15-second minimum credited toward runtime. Delegation, images and other services may add costs.
+- `LIVE_ALLOW_ACTIONS=false` blocks local tool execution during a trial. Normal operation enables validated local tools with mode, transcript and availability checks. The [Responses backend](https://developers.openai.com/api/docs/guides/live-delegation) uses `gpt-6-luna` with low reasoning effort. Live does not expose email sending, Drive writes, face enrollment or arbitrary extra MCP tools. Exact read-back, interruption history and household tool parity still require further evaluation.
+- Video uses the robot's existing SDK reader and the same [WebRTC peer](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live) as audio. Only a sharing grant feeds the H.264 encoder at 640×360 and 5 fps. With the 1.13 Wireless SDK, a stalled reader can wait on a timestamp from the long-running daemon. Companion reopens only its own stalled reader with sink clock synchronization off. No daemon or shared SDK patch is required.
+- The [migration study](plans/2026-12-20-gpt-live-1.2.md) and [evaluation protocol](plans/2026-12-20-gpt-live-evaluation.md) document the original baseline. D-051 through D-055 record the deployment and timing changes. To verify a running app without activating media, run `python3 scripts/live_settings.py --check`. To verify an installed package, use `python3 .agents/skills/reachy-mini-status/scripts/status.py --verify-package`.

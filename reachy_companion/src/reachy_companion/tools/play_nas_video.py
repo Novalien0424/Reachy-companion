@@ -108,7 +108,7 @@ class PlayNasVideo(Tool):
         if not result["ok"]:
             # Finding 16: a failed play leaves whatever was on the TV alone, and
             # therefore leaves the trip session alone too.
-            return {"ok": False, "error": result["error"]}
+            return {key: result[key] for key in ("ok", "status", "error", "tv_state") if key in result}
 
         playlist = nas.folder_playlist(index, str(video.get("top_folder") or ""))
         position = next(

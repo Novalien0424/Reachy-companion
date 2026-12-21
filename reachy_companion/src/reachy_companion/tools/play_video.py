@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from reachy_companion.hanova import nas, ytdlp, redact, settings, tv_session
 from reachy_companion.home_net import AWAY, HOME, home_state, home_unknown, away_from_home
-from reachy_companion.hanova.ha_client import ha_run_script, tv_not_responding, confirm_cast_started
+from reachy_companion.hanova.ha_client import ha_run_script, confirm_cast_started, youtube_cast_unconfirmed
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
 
@@ -107,10 +107,13 @@ class PlayVideo(Tool):
         nas.clear_session()
         # 2026-08-24, operator report: HA accepts the script run even when the
         # TV is off, so "casting" here was a lie whenever nothing appeared.
-        check = await confirm_cast_started(entity, timeout_s=settings.cast_confirm_timeout_s())
-        if check["confirmed"] is False:
-            return {**tv_not_responding(check["state"]), "title": found["title"], "video_id": found["id"]}
-        # A video is on the TV now: Reachy answers only when called (plan W3);
-        # the id plays it again from a kept place.
-        tv_session.mark_started("youtube", title=str(found["title"]), recast=str(found["id"]))
+        check = await confirm_cast_started(
+            entity, timeout_s=settings.cast_confirm_timeout_s(), expected_youtube_id=str(found["id"])
+        )
+        # A matching video can be controlled even when the receiver stays
+        # buffering. Record it for stop/pause and the named-turn conversation gate.
+        if check["confirmed"] is True or check.get("matched"):
+            tv_session.mark_started("youtube", title=str(found["title"]), recast=str(found["id"]))
+        if check["confirmed"] is not True:
+            return {**youtube_cast_unconfirmed(check), "title": found["title"], "video_id": found["id"]}
         return {"ok": True, "status": "casting", "title": found["title"], "video_id": found["id"]}

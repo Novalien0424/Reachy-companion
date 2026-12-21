@@ -7,18 +7,54 @@ URL itself, so the base URL must be the robot's own LAN address -- which is what
 """
 
 from __future__ import annotations
+import time
+import asyncio
 import logging
 from typing import Any, Dict
 
 from reachy_companion.hanova import nas, images, redact, settings, tv_session, media_store
 from reachy_companion.home_net import AWAY, HOME, home_state, home_unknown, away_from_home
-from reachy_companion.hanova.ha_client import ha_run_script, tv_not_responding, confirm_cast_started
+from reachy_companion.hanova.ha_client import (
+    ha_get_state,
+    ha_run_script,
+    media_app_name,
+    media_content_id,
+    media_state_and_title,
+)
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
 
 logger = logging.getLogger(__name__)
 
 _IMAGE_CAST_TIMEOUT_S = 60.0
+_IMAGE_POLL_S = 0.5
+
+
+async def confirm_image_cast(entity: str, url: str, *, timeout_s: float) -> Dict[str, Any]:
+    """Read back this picture's unique URL. A still image can leave Cast idle."""
+    if not entity or timeout_s <= 0:
+        return {"confirmed": None, "state": None}
+    deadline = time.monotonic() + timeout_s
+    last_state = "unknown"
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        try:
+            reply = await asyncio.wait_for(
+                ha_get_state(entity, timeout_s=min(remaining, 10.0)),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            break
+        if reply.get("ok"):
+            last_state, _ = media_state_and_title(reply)
+            if media_content_id(reply) == url:
+                if last_state in {"playing", "paused"} or (
+                    last_state == "idle" and media_app_name(reply) == "Default Media Receiver"
+                ):
+                    return {"confirmed": True, "state": last_state}
+        await asyncio.sleep(min(_IMAGE_POLL_S, max(0.0, deadline - time.monotonic())))
+    logger.info("image cast unconfirmed: target state %s", redact.ident(last_state))
+    return {"confirmed": False, "state": last_state}
 
 
 class ShowOnTv(Tool):
@@ -61,7 +97,11 @@ class ShowOnTv(Tool):
             return {"ok": False, "error": "request is required"}
 
         logger.info("Tool call: show_on_tv request=%s", redact.text(request))
-        images_dir = media_store.media_dir("images", deps.instance_path)
+        try:
+            images_dir = media_store.media_dir("images", deps.instance_path)
+        except OSError as exc:
+            logger.warning("Could not open the image cache: %s", redact.error(exc))
+            return {"ok": False, "error": "the image cache is unavailable"}
         generated = await images.generate_image(request, images_dir)
         if not generated["ok"]:
             return {"ok": False, "error": generated["error"]}
@@ -82,14 +122,27 @@ class ShowOnTv(Tool):
         media_store.prune("images", deps.instance_path, settings.image_keep())
         if not cast["ok"]:
             logger.info("show_on_tv cast failed: %s", redact.text(cast.get("error") or ""))
-            return {"ok": False, "error": "Home Assistant could not put the picture on the TV"}
-        # D-018 / finding 16: this supersedes whatever trip was on the TV, so the
-        # nas_skip playlist must not silently continue afterwards.
-        nas.clear_session()
-        # 2026-08-24: same honesty rule as play_video — dispatch is not display.
-        check = await confirm_cast_started(entity, timeout_s=settings.cast_confirm_timeout_s())
+            return {
+                "ok": False,
+                "status": "cast_failed",
+                "url": url,
+                "error": "The picture was generated, but Home Assistant did not confirm the cast request. "
+                "Ask the user to check the TV before attempting another paid generation.",
+            }
+        check = await confirm_image_cast(entity, url, timeout_s=settings.cast_confirm_timeout_s())
         if check["confirmed"] is False:
-            return {**tv_not_responding(check["state"]), "url": url}
-        # The picture replaced whatever video was on the TV (plan W3).
+            return {
+                "ok": False,
+                "status": "tv_not_responding",
+                "tv_state": check["state"],
+                "url": url,
+                "error": "The picture was generated, but the TV has not confirmed this image. "
+                "Ask the user to check the screen before attempting another paid generation.",
+            }
+        # Supersede the old trip and video only after receiver confirmation, or
+        # on an explicitly disabled confirmation (the legacy dispatch behavior).
+        nas.clear_session()
         tv_session.mark_ended("show_on_tv")
-        return {"ok": True, "status": "casting", "url": url}
+        if check["confirmed"] is None:
+            return {"ok": True, "status": "cast_dispatched", "confirmed": None, "url": url}
+        return {"ok": True, "status": "casting", "confirmed": True, "url": url}

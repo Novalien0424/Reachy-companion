@@ -1,3 +1,27 @@
+# Session handoff — 2026-12-21 (1.43.0 installed)
+
+The household Wireless robot runs GPT-Live-1.2 with Bailin and VoiceFX.
+The name is required for every new Live request in every mode. A direct
+stop is handled locally. The existing VAD and a second short transcription
+can recover missed transport commands. See [controls and privacy](docs/live.md)
+and [hardware evidence](docs/live-tests.md). The remaining high-priority
+checks are real simultaneous speakers and independent YouTube screen
+progress. Do not assume that a matching video ID proves motion. D-055
+records the wheel digest and rollback. No Claude skills changed.
+
+# Session handoff — 2026-12-20 (1.42.1 installed)
+
+The household Wireless robot uses GPT-Live-1.2 and the existing voice effects.
+GPT-Live controls turns in all modes. The action guard handles tool eligibility
+and visit memory. The tool schemas match 1.41.2.
+See [the Live guide](docs/live.md) for startup and rollback, and
+[the test results](docs/live-tests.md) for synthetic speech and TV evidence.
+The Google TV Streamer replaces the unavailable Chromecast HD for Reachy.
+Three HA scripts now honor the explicit Streamer target while keeping their
+existing default. Direct MP4 playback, pause, resume and stop were confirmed.
+YouTube reported buffering at zero despite a matching ID. See D-054.
+The remaining room checks are tracked in `LIVE-1412-ROOM`.
+
 # Session handoff — 2026-11-22 (v1.40.1 installed; N5 half run by the operator)
 
 State: **v1.40.1 installed (wheel `0be6d492`); Reachy asleep (app stopped), TV

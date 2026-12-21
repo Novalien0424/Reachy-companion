@@ -42,7 +42,8 @@ def test_search_builds_the_upstream_argv(monkeypatch):
     assert "--default-search" in cmd and "ytsearch2:" in cmd
     assert cmd[cmd.index("--match-filter") + 1] == "duration > 30 & !is_live"
     assert "--no-playlist" in cmd and "--skip-download" in cmd
-    assert cmd[-1] == "some song"
+    assert cmd[-2:] == ["--", "some song"]
+    assert "--flat-playlist" in cmd
     assert seen["timeout_s"] == 20
 
 
@@ -56,6 +57,7 @@ def test_search_honours_a_max_duration(monkeypatch):
 
     monkeypatch.setattr(ytdlp, "run_command", fake_run)
     ytdlp.search("some song", max_duration_s=900)
+    assert "--flat-playlist" not in seen["cmd"]
     assert seen["cmd"][seen["cmd"].index("--match-filter") + 1] == "duration > 30 & duration < 900 & !is_live"
 
 

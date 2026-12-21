@@ -1,0 +1,581 @@
+"""Offline wire fixtures for the Live Responses tool bridge."""
+
+from __future__ import annotations
+import json
+import base64
+import asyncio
+import importlib
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from reachy_companion.live import delegation
+from reachy_companion.hanova import nas, tv_session
+from reachy_companion.home_net import HOME
+from reachy_companion.tools.face import Face
+from reachy_companion.tools.drive import Drive
+from reachy_companion.live.behavior import LiveActionGuard
+from reachy_companion.tools.core_tools import Tool, ToolDependencies
+from reachy_companion.conversation_mode import ConversationMode
+
+
+class FakeTool(Tool):
+    """Local in-memory handler used to observe tool dispatch."""
+
+    def __init__(self, name, *, result=None, wait=None):
+        """Create a tool with optional asynchronous completion."""
+        self.name = name
+        self.description = name
+        self.parameters_schema = {"type": "object", "properties": {"question": {"type": "string"}}}
+        self.result = result or {"ok": True}
+        self.wait = wait
+        self.calls = []
+
+    async def __call__(self, deps, **kwargs):
+        """Record the call and return its synthetic result."""
+        self.calls.append(kwargs)
+        if self.wait is not None:
+            await self.wait.wait()
+        return self.result
+
+
+class Fixture:
+    """A single session driven by documented event shapes."""
+
+    def __init__(self, monkeypatch, *tools, gate=None, **deps_kwargs):
+        """Inject only fake tools and state for this session."""
+        self.registry = {tool.name: tool for tool in tools}
+        monkeypatch.setattr(delegation, "get_tools", lambda: self.registry)
+        self.deps = ToolDependencies(MagicMock(), MagicMock(), **deps_kwargs)
+        self.events = []
+        self.allowed = True
+        self.mode = ConversationMode.ONE_ON_ONE
+        self.sharing = False
+        self.bridge = delegation.LiveDelegation(
+            self.deps,
+            self.send,
+            lambda: self.allowed and (gate is None or gate.caller_authorized()),
+            lambda: self.mode,
+            lambda: self.sharing,
+        )
+        self.config = self.bridge.config()["responses"]
+
+    async def send(self, event):
+        """Collect the outgoing event in order."""
+        self.events.append(event)
+
+    async def start(self, did="d1", rid="r1"):
+        """Open a delegated backend response."""
+        await self.bridge.handle(
+            {
+                "type": "session.delegation.created",
+                "delegation": {
+                    "id": did,
+                    "target": "responses",
+                    "response_id": rid,
+                },
+            }
+        )
+        await self.response("response.created", did, response={"id": rid})
+
+    async def response(self, kind, did="d1", **kwargs):
+        """Forward a nested Responses event."""
+        await self.bridge.handle({"type": "response.event", "delegation_id": did, "event": {"type": kind, **kwargs}})
+
+    async def call(self, name, call_id="c1", did="d1", arguments="{}"):
+        """Add one completed function call to the response."""
+        await self.response(
+            "response.output_item.done",
+            did,
+            item={
+                "type": "function_call",
+                "name": name,
+                "call_id": call_id,
+                "arguments": arguments,
+            },
+        )
+
+    async def done(self, did="d1", rid="r1"):
+        """Finish generation and let the queued tool task execute."""
+        await self.response("response.completed", did, response={"id": rid, "output": []})
+        for _ in range(6):
+            await asyncio.sleep(0)
+
+    def outputs(self):
+        """Extract JSON tool results in order."""
+        return [
+            json.loads(e["item"]["output"])
+            for e in self.events
+            if e.get("item", {}).get("type") == "function_call_output"
+        ]
+
+
+@pytest.mark.asyncio
+async def test_config_exposes_only_permitted_registry_tools(monkeypatch):
+    """Only the configured, safe local functions enter the Responses config."""
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    fixture = Fixture(
+        monkeypatch,
+        FakeTool("email_send"),
+        FakeTool("unknown_remote"),
+        Drive(),
+        Face(),
+        FakeTool("camera"),
+        FakeTool("head"),
+        camera_enabled=True,
+        face_recognizer=MagicMock(),
+    )
+    config = fixture.config
+    specs = {spec["name"]: spec for spec in config["tools"]}
+    assert set(specs) == {"drive", "face", "head", "camera"}
+    assert specs["drive"]["parameters"]["properties"]["action"]["enum"] == ["list"]
+    assert specs["face"]["parameters"]["properties"]["action"]["enum"] == ["identify"]
+    assert all(spec["type"] == "function" for spec in specs.values())
+    assert config["model"] == "gpt-6-luna"
+    assert config["include_input_audio"] is False and config["parallel_tool_calls"] is False
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_collect_batch_dedupe_and_continue_once(monkeypatch):
+    """Duplicate function and completion events never dispatch a call twice."""
+    tool = FakeTool("head")
+    fixture = Fixture(monkeypatch, tool)
+    await fixture.start()
+    await fixture.call("head", "c1")
+    await fixture.call("head", "c1")
+    await fixture.call("head", "c2")
+    assert tool.calls == [] and fixture.bridge.busy
+    await fixture.done()
+    await fixture.done()
+    assert tool.calls == [{}, {}]
+    assert [e["type"] for e in fixture.events] == ["response.item.create", "response.item.create", "response.create"]
+    assert fixture.outputs() == [{"ok": True}, {"ok": True}]
+    await fixture.response("response.created", response={"id": "r2"})
+    await fixture.call("head", "c3")
+    await fixture.done(rid="r2")
+    assert len(tool.calls) == 3
+    await fixture.response("response.created", response={"id": "r3"})
+    await fixture.done(rid="r3")
+    assert not fixture.bridge.busy
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["gate", "mode", "registry", "args", "unknown"])
+async def test_recheck_permissions_at_execution(monkeypatch, change):
+    """Validate again immediately before invoking the actual tool."""
+    tool = FakeTool("head")
+    fixture = Fixture(monkeypatch, tool)
+    await fixture.start()
+    await fixture.call("head" if change != "unknown" else "email_send", arguments="[]" if change == "args" else "{}")
+    if change == "gate":
+        fixture.allowed = False
+    elif change == "mode":
+        fixture.mode = ConversationMode.RECORD
+    elif change == "registry":
+        fixture.registry.clear()
+    await fixture.done()
+    assert tool.calls == []
+    assert "error" in fixture.outputs()[0]
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_write_action_cannot_reach_original_family(monkeypatch):
+    """Confirmation-sensitive family actions remain inaccessible."""
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    fixture = Fixture(monkeypatch, Drive(), Face(), face_recognizer=MagicMock(), camera_enabled=True)
+    await fixture.start()
+    await fixture.call("drive", "c1", arguments='{"action":"trash","confirm":true}')
+    await fixture.call("face", "c2", arguments='{"action":"remember","name":"Person"}')
+    await fixture.done()
+    assert all("error" in output for output in fixture.outputs())
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_still_requires_fresh_caller_request_and_attaches_jpeg_separately(monkeypatch):
+    """A caller request authorizes one image as a Responses input item."""
+    jpeg = base64.b64encode(b"\xff\xd8abc\xff\xd9").decode()
+    camera = FakeTool("camera", result={"b64_im": jpeg})
+    fixture = Fixture(monkeypatch, camera, camera_enabled=True)
+    await fixture.start()
+    await fixture.call("camera", arguments='{"question":"please take a photo"}')
+    await fixture.done()
+    assert not camera.calls and "error" in fixture.outputs()[0]
+    await fixture.bridge.handle({"type": "session.input_transcript.delta", "delta": "幫我拍"})
+    await fixture.bridge.handle({"type": "session.input_transcript.delta", "delta": "一張照"})
+    await fixture.start("d2", "r2")
+    await fixture.call("camera", "c2", "d2")
+    await fixture.call("camera", "c3", "d2")
+    await fixture.done("d2", "r2")
+    images = [e["item"] for e in fixture.events if e.get("item", {}).get("type") == "message"]
+    assert len(camera.calls) == len(images) == 1
+    assert images[0]["content"][0]["image_url"] == "data:image/jpeg;base64," + jpeg
+    assert fixture.outputs()[1] == {"image_attached": True}
+    assert "error" in fixture.outputs()[2]
+    assert all("b64_im" not in output for output in fixture.outputs())
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_cancel_drops_stale_result_and_blocks_uncertain_retry(monkeypatch):
+    """Cancellation prevents stale output and repetition of uncertain actions."""
+    tool = FakeTool("head", wait=asyncio.Event())
+    fixture = Fixture(monkeypatch, tool)
+    await fixture.start()
+    await fixture.call("head")
+    await fixture.done()
+    assert fixture.bridge.busy and len(tool.calls) == 1 and fixture.events == []
+    fixture.bridge.cancel()
+    await asyncio.sleep(0)
+    await fixture.start("d2", "r2")
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    assert len(tool.calls) == 1
+    assert "Prior execution" in fixture.outputs()[0]["error"]
+    await fixture.bridge.shutdown()
+    assert not fixture.bridge.busy
+
+
+@pytest.mark.asyncio
+async def test_rejected_config_and_session_replacement_disable_execution(monkeypatch):
+    """Rejected settings prevent subsequent delegation execution."""
+    tool = FakeTool("head")
+    fixture = Fixture(monkeypatch, tool)
+    await fixture.start()
+    await fixture.bridge.handle({"type": "error", "error": {"code": "responses_validation_failed"}})
+    await fixture.call("head")
+    await fixture.done()
+    await fixture.start("d2", "r2")
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    assert not fixture.bridge.busy and tool.calls == [] and fixture.events == []
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_record_registry_and_authorized_mode_switch_result(monkeypatch):
+    """A mode switch result survives its own mode change; subsequent calls are gated."""
+    from reachy_companion.tools.set_conversation_mode import SetConversationMode
+
+    async def switch(mode):
+        fixture.mode = ConversationMode(mode)
+        return {"ok": True, "mode": mode, "status": "mode_set"}
+
+    head = FakeTool("head")
+    summary = FakeTool("summarize_conversation")
+    fixture = Fixture(monkeypatch, head, summary, SetConversationMode(), set_conversation_mode=switch)
+    await fixture.start()
+    await fixture.call("set_conversation_mode", arguments='{"mode":"record"}')
+    await fixture.call("head", "c2")
+    await fixture.done()
+    assert fixture.outputs()[0] == {"ok": True, "mode": "record", "status": "mode_set"}
+    assert not head.calls
+    assert "error" in fixture.outputs()[1]
+    assert {spec["name"] for spec in fixture.bridge.config()["responses"]["tools"]} == {
+        "set_conversation_mode",
+        "summarize_conversation",
+    }
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["list", "play"])
+async def test_nas_miss_holds_youtube_across_response_continuations(monkeypatch, action):
+    """Use the real family consent rail even if a late ASR fragment clears the shared flag."""
+    nas_module = importlib.import_module("reachy_companion.tools.nas")
+    youtube_module = importlib.import_module("reachy_companion.tools.youtube")
+    for name in ("nas_video_query", "play_nas_video"):
+        module = importlib.import_module(f"reachy_companion.tools.{name}")
+        monkeypatch.setattr(module, "home_state", AsyncMock(return_value=HOME))
+    monkeypatch.setattr(delegation.settings, "tool_status", lambda name: (True, ""))
+    monkeypatch.setattr(nas, "load_index", lambda: {"videos": [], "folders": {}})
+    play = AsyncMock(return_value={"ok": True, "status": "casting", "title": "Aurora documentary"})
+    monkeypatch.setattr(type(youtube_module.Youtube.DELEGATE), "__call__", play)
+    fixture = Fixture(monkeypatch, nas_module.Nas(), youtube_module.Youtube())
+    await fixture.start()
+    await fixture.call("nas", arguments=json.dumps({"action": action, "place": "Iceland"}))
+    await fixture.done()
+    assert fixture.outputs()[-1]["ask_user"] == nas.ASK_YOUTUBE
+    assert fixture.deps.youtube_needs_consent
+
+    # Simulate a trailing transcript fragment from the original utterance.
+    fixture.deps.youtube_needs_consent = False
+    await fixture.response("response.created", response={"id": "r2"})
+    await fixture.call("youtube", "c2", arguments='{"query":"Iceland aurora"}')
+    await fixture.done(rid="r2")
+    assert fixture.outputs()[-1]["ask_user"] == nas.ASK_YOUTUBE
+    play.assert_not_awaited()
+    await fixture.response("response.created", response={"id": "r3"})
+    await fixture.done(rid="r3")
+    assert not fixture.bridge.busy
+
+    # The trusted input handler recognizes a new caller turn, as in D-047.
+    fixture.deps.youtube_needs_consent = False
+    await fixture.start("d2", "r4")
+    await fixture.call("youtube", "c3", "d2", arguments='{"query":"Iceland aurora"}')
+    await fixture.done("d2", "r4")
+    play.assert_awaited_once_with(fixture.deps, query="Iceland aurora")
+    assert fixture.outputs()[-1]["status"] == "casting"
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_video_family_specs_keep_available_actions_and_playback_controls(monkeypatch):
+    """The Live media surface uses the same families and preserves the unconditional stop lane."""
+    nas_module = importlib.import_module("reachy_companion.tools.nas")
+    youtube_module = importlib.import_module("reachy_companion.tools.youtube")
+    music_module = importlib.import_module("reachy_companion.tools.music")
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: name == "nas_video_query")
+    fixture = Fixture(monkeypatch, nas_module.Nas(), youtube_module.Youtube(), music_module.Music())
+    specs = {spec["name"]: spec["parameters"] for spec in fixture.config["tools"]}
+    assert specs["nas"]["properties"]["action"]["enum"] == ["list"]
+    assert specs["music"]["properties"]["action"]["enum"] == ["pause", "resume", "stop"]
+    assert "youtube" not in specs
+    await fixture.start()
+    await fixture.call("nas", arguments='{"action":"play","place":"Iceland"}')
+    await fixture.call("youtube", "c2", arguments='{"query":"Iceland aurora"}')
+    await fixture.done()
+    assert all("error" in output for output in fixture.outputs())
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_youtube_returns_actual_cast_verdict_and_continues(monkeypatch, confirmed):
+    """A direct public-video request uses the existing cast and confirmation path."""
+    youtube_module = importlib.import_module("reachy_companion.tools.youtube")
+    play_module = importlib.import_module("reachy_companion.tools.play_video")
+    monkeypatch.setattr(delegation.settings, "tool_status", lambda name: (True, ""))
+    monkeypatch.setattr(delegation.settings, "cast_entity", lambda: "media_player.example")
+    monkeypatch.setattr(delegation.settings, "ha_script_youtube", lambda: "cast_youtube")
+    monkeypatch.setattr(delegation.settings, "cast_confirm_timeout_s", lambda: 1.0)
+    monkeypatch.setattr(play_module, "home_state", AsyncMock(return_value=HOME))
+    monkeypatch.setattr(nas, "load_index", lambda: {"videos": []})
+    search = MagicMock(return_value={"ok": True, "id": "example", "title": "Aurora documentary"})
+    monkeypatch.setattr(play_module.ytdlp, "search", search)
+    cast = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(play_module, "ha_run_script", cast)
+    verify = AsyncMock(return_value={"confirmed": confirmed, "state": "playing" if confirmed else "off"})
+    monkeypatch.setattr(play_module, "confirm_cast_started", verify)
+    fixture = Fixture(monkeypatch, youtube_module.Youtube())
+    tv_session.reset_for_tests()
+    try:
+        await fixture.start()
+        await fixture.call("youtube", arguments='{"query":"Iceland aurora documentary"}')
+        await fixture.done()
+        await asyncio.wait_for(asyncio.gather(*fixture.bridge._tasks), timeout=2)
+        search.assert_called_once_with("Iceland aurora documentary", None)
+        cast.assert_awaited_once_with("cast_youtube", {"youtube_id": "example", "entity_id": "media_player.example"})
+        verify.assert_awaited_once_with("media_player.example", timeout_s=1.0, expected_youtube_id="example")
+        assert fixture.outputs()[-1]["ok"] is confirmed
+        assert fixture.outputs()[-1]["title"] == "Aurora documentary"
+        assert tv_session.active() is confirmed
+        assert fixture.events[-1]["type"] == "response.create"
+        await fixture.response("response.created", response={"id": "r2"})
+        await fixture.done(rid="r2")
+        assert not fixture.bridge.busy
+    finally:
+        await fixture.bridge.shutdown()
+        nas.clear_session()
+        tv_session.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_nas_play_skip_and_stop_keep_confirmed_results(monkeypatch):
+    """A home trip and its continuation use the actual media facades with mocked I/O."""
+    nas_module = importlib.import_module("reachy_companion.tools.nas")
+    music_module = importlib.import_module("reachy_companion.tools.music")
+    stop_module = importlib.import_module("reachy_companion.tools.stop_music")
+    for name in ("play_nas_video", "nas_skip"):
+        module = importlib.import_module(f"reachy_companion.tools.{name}")
+        monkeypatch.setattr(module, "home_state", AsyncMock(return_value=HOME))
+    monkeypatch.setattr(delegation.settings, "tool_status", lambda name: (True, ""))
+    videos = [
+        {"path": f"trip/clip{i}.mp4", "top_folder": "Coast", "place": "Coast", "cast_ready": True, "seq": i}
+        for i in (1, 2)
+    ]
+    monkeypatch.setattr(nas, "load_index", lambda: {"videos": videos, "folders": {}})
+    cast = AsyncMock(side_effect=[{"ok": True, "title": "Coast 1"}, {"ok": True, "title": "Coast 2"}])
+    monkeypatch.setattr(nas, "stage_and_cast", cast)
+    monkeypatch.setattr(stop_module, "_tv_entity", lambda: "media_player.example")
+    monkeypatch.setattr(stop_module.PLAYER, "stop", AsyncMock(return_value={"status": "nothing_playing"}))
+    stop = AsyncMock(return_value={"result": "stopped", "state": "idle"})
+    monkeypatch.setattr(stop_module, "stop_tv_playback", stop)
+    gate = LiveActionGuard(ConversationMode.ONE_ON_ONE)
+    fixture = Fixture(monkeypatch, nas_module.Nas(), music_module.Music(), gate=gate)
+    nas.clear_session()
+    tv_session.reset_for_tests()
+    try:
+        gate.input_delta("瑞奇，播放海岸的影片", 0, 1000)
+        await fixture.start()
+        await fixture.call("nas", arguments='{"action":"play","place":"Coast"}')
+        await fixture.done()
+        assert fixture.outputs()[-1] == {
+            "ok": True, "status": "casting", "title": "Coast 1", "top_folder": "Coast", "place": "Coast",
+            "clips_left": 1,
+        }
+        assert tv_session.active()
+        assert fixture.events[-1]["type"] == "response.create"
+        gate.set_tv(tv_session.active(), preserve_action=fixture.bridge.busy)
+        assert gate.caller_authorized()
+        await fixture.response("response.created", response={"id": "r2"})
+        await fixture.done(rid="r2")
+
+        gate.finish_input()
+        gate.input_delta("瑞奇，播下一段", 3000, 4000)
+        await fixture.start("d2", "r3")
+        await fixture.call("nas", "c2", "d2", arguments='{"action":"skip"}')
+        await fixture.done("d2", "r3")
+        assert fixture.outputs()[-1]["title"] == "Coast 2"
+        assert fixture.outputs()[-1]["clips_left"] == 0
+        assert cast.await_count == 2
+        await fixture.response("response.created", "d2", response={"id": "r4"})
+        await fixture.done("d2", "r4")
+
+        gate.finish_input()
+        gate.input_delta("瑞奇，停止", 6000, 7000)
+        await fixture.start("d3", "r5")
+        await fixture.call("music", "c3", "d3", arguments='{"action":"stop"}')
+        await fixture.done("d3", "r5")
+        await asyncio.wait_for(asyncio.gather(*fixture.bridge._tasks), timeout=2)
+        stop.assert_awaited_once_with("media_player.example")
+        assert fixture.outputs()[-1] == {"ok": True, "status": "stopped", "stopped": ["tv"]}
+        assert not tv_session.active()
+        gate.set_tv(tv_session.active(), preserve_action=fixture.bridge.busy)
+        assert gate.caller_authorized()
+        await fixture.response("response.created", "d3", response={"id": "r6"})
+        await fixture.done("d3", "r6")
+        assert not fixture.bridge.busy
+    finally:
+        await fixture.bridge.shutdown()
+        nas.clear_session()
+        tv_session.reset_for_tests()
+
+
+def test_clock_uses_same_instant_for_both_zones(monkeypatch):
+    """Local clock honors the instance timezone and reports invalid zones."""
+    from datetime import datetime
+
+    monkeypatch.setenv("HANOVA_TZ", "Asia/Taipei")
+    reply = delegation._clock_result({"compare_timezone": "UTC"})
+    local = datetime.fromisoformat(reply["time"])
+    assert local.utcoffset().total_seconds() == 28800
+    assert datetime.fromisoformat(reply["compare_time"]) == local
+    assert "error" in delegation._clock_result({"timezone": "../unknown"})
+
+
+@pytest.mark.asyncio
+async def test_media_survives_friends_and_unrelated_delegations(monkeypatch):
+    """An approved render outlives its voice turn and retains a separate completion channel."""
+    from reachy_companion.live import media_work
+
+    monkeypatch.setattr(media_work, "INLINE_SECONDS", 0.0)
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    gate = LiveActionGuard(ConversationMode.GROUP)
+    picture = FakeTool("draw_picture", wait=asyncio.Event(), result={
+        "ok": True, "status": "casting", "confirmed": True, "url": "private-test-image"
+    })
+    head = FakeTool("head")
+    fixture = Fixture(monkeypatch, picture, head)
+    fixture.bridge._claim = gate.claim
+    gate.input_delta("瑞奇，畫一隻貓", 0, 500)
+    await fixture.start()
+    await fixture.call("draw_picture")
+    await fixture.done()
+    assert fixture.outputs()[-1]["status"] == "in_progress"
+    assert fixture.bridge.media.busy
+    gate.input_delta("朋友，停一下", 2000, 2500)
+    await fixture.start("d2", "r2")
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    assert not head.calls and fixture.bridge.media.busy
+    gate.input_delta("Richie, how is it going?", 4000, 4500)
+    await fixture.start("d3", "r3")
+    await fixture.call("media_task", "c3", "d3", '{"action":"status"}')
+    await fixture.done("d3", "r3")
+    assert fixture.outputs()[-1]["status"] == "in_progress"
+    gate.input_delta("瑞奇，轉頭", 6000, 6800)
+    await fixture.start("d4", "r4")
+    await fixture.call("head", "c4", "d4")
+    await fixture.done("d4", "r4")
+    assert head.calls == [{}] and len(picture.calls) == 1
+    picture.wait.set()
+    await asyncio.wait_for(fixture.bridge.media._notify, 1)
+    assert not fixture.bridge.media.busy
+    assert fixture.events[-1]["type"] == "session.commentary.append"
+    assert "圖片" in fixture.events[-1]["content"]
+    assert "private-test-image" not in str(fixture.events)
+    assert len(fixture.outputs()) == 4
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["cancel", "shutdown", "stop"])
+async def test_media_single_flight_and_cancel(monkeypatch, end):
+    """Second launches cannot replace or duplicate an in-flight task."""
+    from reachy_companion.live import media_work
+
+    monkeypatch.setattr(media_work, "INLINE_SECONDS", 0.0)
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    tool = FakeTool("draw_picture", wait=asyncio.Event())
+    fixture = Fixture(monkeypatch, tool)
+    for n in (1, 2):
+        await fixture.start(f"d{n}", f"r{n}")
+        await fixture.call("draw_picture", f"c{n}", f"d{n}")
+        await fixture.done(f"d{n}", f"r{n}")
+    assert len(tool.calls) == 1 and fixture.outputs()[-1]["duplicate_or_busy"]
+    if end == "cancel":
+        await fixture.start("d3", "r3")
+        await fixture.call("media_task", "c3", "d3", '{"action":"cancel"}')
+        await fixture.done("d3", "r3")
+        assert fixture.outputs()[-1]["status"] == "local_work_stopped"
+    if end == "stop":
+        fixture.bridge.cancel()
+    await fixture.bridge.shutdown()
+    assert not fixture.bridge.busy
+    assert not any(e["type"] == "session.commentary.append" for e in fixture.events)
+
+
+@pytest.mark.asyncio
+async def test_other_speech_cannot_revoke_accepted_request(monkeypatch):
+    """Authorization binds to one delegation and still checks hard session restrictions."""
+    gate = LiveActionGuard(ConversationMode.GROUP)
+    tool = FakeTool("head", wait=asyncio.Event())
+    fixture = Fixture(monkeypatch, tool)
+    fixture.bridge._claim = gate.claim
+    gate.input_delta("瑞奇，往左看", 0, 600)
+    await fixture.start()
+    await fixture.call("head")
+    await fixture.done()
+    gate.input_delta("等一下要吃什麼", 2200, 3400)
+    assert not gate.caller_authorized()
+    tool.wait.set()
+    await asyncio.gather(*fixture.bridge._tasks)
+    assert fixture.outputs() == [{"ok": True}]
+    await fixture.start("d2", "r2")
+    await fixture.call("head", "c2", "d2")
+    await fixture.done("d2", "r2")
+    assert len(tool.calls) == 1
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_recovered_skip_deduplicates_late_model_call(monkeypatch):
+    """A late delegation must never advance the same spoken request twice."""
+    from reachy_companion.tools.nas import Nas
+
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    skip = AsyncMock(return_value={"ok": True, "status": "casting"})
+    monkeypatch.setattr(Nas, "__call__", skip)
+    fixture = Fixture(monkeypatch, Nas())
+    await fixture.bridge.recover_skip()
+    await fixture.bridge.recover_skip()
+    await fixture.start()
+    await fixture.call("nas", arguments='{"action":"skip"}')
+    await fixture.done()
+    assert fixture.outputs()[-1]["status"] == "already_submitted"
+    assert skip.await_count == 1
+    await fixture.bridge.shutdown()

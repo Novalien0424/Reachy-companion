@@ -481,3 +481,88 @@ def test_tv_not_responding_shape():
     assert "the picture probably did not come up" in out["error"]
     assert "check that the TV is on" in out["error"]
     assert "do not say it is playing" in out["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("age,expected", [(0, True), (3600, False), (None, True)])
+async def test_only_a_long_unavailable_cast_target_fails_fast(monkeypatch, age, expected):
+    """Preserve the cold-start window for brief outages and unknown timestamps."""
+    from datetime import datetime, timezone, timedelta
+
+    first = _state_result("unavailable")
+    if age is not None:
+        first["result"]["last_changed"] = (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat()
+    replies = [first, _state_result("playing")]
+
+    async def status(entity_id, timeout_s):
+        return replies.pop(0)
+
+    monkeypatch.setattr(ha_client, "ha_get_state", status)
+    monkeypatch.setattr(ha_client, "_CAST_POLL_S", 0.001)
+    reply = await ha_client.confirm_cast_started("media_player.test", timeout_s=1)
+    assert reply["confirmed"] is expected
+    assert reply["state"] == ("playing" if expected else "unavailable")
+
+
+def _youtube_state(state, content_id, position=0):
+    payload = _state_result(state)
+    payload["result"]["attributes"] = {
+        "media_content_id": content_id,
+        "media_position": position,
+        "media_position_updated_at": "2020-01-01T00:00:00+00:00",
+    }
+    return payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reads, confirmed, matched",
+    [
+        ([("playing", "older", 20)], False, False),
+        ([("playing", None, 20)], False, False),
+        ([("buffering", "requested", 0)], False, True),
+        ([("buffering", "requested", 40)], False, True),
+        ([("paused", "requested", 40)], False, True),
+        ([("buffering", "older", 10), ("buffering", "requested", 20)], False, True),
+        ([("buffering", "requested", 10), ("playing", "older", 20)], False, False),
+        ([("buffering", "requested", 0), ("buffering", "older", 10),
+          ("buffering", "requested", 20)], False, True),
+        ([("playing", "requested", None)], True, True),
+        ([("playing", "older", 30), ("playing", "requested", 0)], True, True),
+        ([("buffering", "requested", 0), ("buffering", "requested", 2)], True, True),
+    ],
+)
+@pytest.mark.parametrize("identity", ["expected_youtube_id", "expected_content_id"])
+async def test_video_confirmation_requires_identity_and_playback_evidence(monkeypatch, reads, confirmed, matched, identity):
+    """Even an ancient position timestamp cannot turn a constant raw position into motion."""
+    replies = [_youtube_state(*args) for args in reads]
+
+    async def status(entity_id, timeout_s):
+        return replies.pop(0) if len(replies) > 1 else replies[0]
+
+    monkeypatch.setattr(ha_client, "ha_get_state", status)
+    monkeypatch.setattr(ha_client, "_CAST_POLL_S", 0.001)
+    reply = await ha_client.confirm_cast_started(
+        "media_player.test", timeout_s=0.05, **{identity: "requested"}
+    )
+    assert reply == {"confirmed": confirmed, "matched": matched, "state": reads[-1][0]}
+
+
+@pytest.mark.asyncio
+async def test_cast_confirmation_read_cannot_exceed_deadline(monkeypatch):
+    """A slow receiver read must respect the remaining confirmation budget."""
+    import time
+    import asyncio
+
+    async def slow_read(entity_id, timeout_s):
+        assert timeout_s <= 0.05
+        await asyncio.sleep(1)
+        return _youtube_state("playing", "requested")
+
+    monkeypatch.setattr(ha_client, "ha_get_state", slow_read)
+    start = time.monotonic()
+    reply = await ha_client.confirm_cast_started(
+        "media_player.test", timeout_s=0.05, expected_youtube_id="requested"
+    )
+    assert time.monotonic() - start < 0.5
+    assert reply == {"confirmed": False, "state": None, "matched": False}

@@ -2,27 +2,31 @@
 
 Reachy Companion turns a [Reachy Mini Wireless](https://www.pollen-robotics.com/)
 into a household companion that feels present in the room. It connects the
-robot's microphone, speaker and camera to OpenAI's `gpt-realtime-2.1` as
-one continuous speech-to-speech session.
+robot's microphone and speaker to OpenAI's `gpt-live-1.2`. Reachy can share
+its camera for up to two minutes at a time. [Open the Live controls](docs/live.md)
+to switch to solo, share video or try a different voice.
 
 What it does:
 - It holds a natural, Chinese-first conversation.
 - It knows who it is talking to, and remembers what they told it last time.
 - It plays music and the family's videos.
 - It controls the home.
-- It behaves like someone in the room: it answers when you say its name, and
-  stays out of conversations that aren't for it.
+- Start every Live request with “Reachy”, “Richie” or 「瑞奇」, even in solo mode.
+  Say “Reachy, stop” to interrupt. Room conversation should leave accepted jobs running.
 
-> **Version:** 1.40.1, a fix on the forty-eighth on-robot install. The minor number is
-> the install that shipped it; see [CHANGELOG.md](CHANGELOG.md).
-> **Status:** a proof of concept, live on the robot in daily family use. The
-> formal in-room run of the five demos is pending. Each feature's evidence is
-> in `feature_list.json`.
+> **Version 1.43.0** is installed on the household Wireless robot. Live is
+> enabled there. Other installs keep the Realtime backend until configured.
+> The five in-room demos are still pending. See the [Live release notes](docs/live.md)
+> for tested behavior and limits on tools, interruption and face enrollment.
 
 What Reachy can do, the five demos it must pass, and the rules it is built
 under are in **[docs/PRD.md](docs/PRD.md)**.
 
-## Highlights
+## Companion capabilities
+
+The list below includes features of the Realtime backend. In Live, exact
+interruption history, face enrollment, email sending and Drive writes are
+unavailable. See [Live controls and limits](docs/live.md) for details.
 
 - **Realtime voice with human turn-taking.** Speech to speech, tuned so that
   a Mandarin pause mid-sentence doesn't cut you off.
@@ -65,21 +69,23 @@ under are in **[docs/PRD.md](docs/PRD.md)**.
 
 ## Conversation modes
 
-Switch modes by saying so: one sentence, no restart.
+Every Live request starts with a direct name, including during TV playback.
 
 | Mode | Say | What Reachy does |
 |---|---|---|
-| 多人聊天模式 `group` | 「切到多人聊天模式」 | Several people: answers only when named, or inside a 20-second follow-up window after an answered turn. Room talk neither gets a reply nor interrupts it. |
-| 一對一聊天模式 `one_on_one` | 「切到一對一聊天模式」 | Just the two of you: answers anything substantive, no name needed. |
-| 紀錄模式 `record` | 「進入紀錄模式」 | A meeting: listens silently and notes every line; 「瑞奇幫我總結」 reads back a summary. |
+| 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Starts here by default. Ignores nearby conversation. |
+| 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Enables opt-in camera sharing. Still requires the name. |
+| 紀錄模式 `record` | 「瑞奇，進入紀錄模式」 | Keeps room notes in memory. Say 「瑞奇，幫我總結」 for a summary. |
 
-- **Boot mode:** Reachy boots into 多人聊天模式 (`REALTIME_DEFAULT_MODE`).
-- **Video on the TV:** while a video Reachy started is playing, it answers
-  only when named or given a control phrase.
 - **紀錄模式 notes:** kept in memory only, never written to disk. They are
   cleared when the mode is left, and again when Reachy goes to sleep.
 
 ## Tools
+
+The table lists the full registry across backends. Live uses a local clock,
+adds `media_task` for progress, and limits Drive to listing and faces to local
+identification. Email, `wait_for_user` and arbitrary MCP extensions stay off
+in Live. See [the hardware results](docs/live-tests.md).
 
 | Area | Tools |
 |---|---|
@@ -219,12 +225,14 @@ Settings live in `reachy_companion/.env`. Start from
 | Key | Meaning |
 |---|---|
 | `OPENAI_API_KEY` | Required. |
-| `REALTIME_MODEL` | Default `gpt-realtime-2.1` (full tier). `gpt-realtime-2.1-mini` is the cheaper tier. |
+| `REACHY_LIVE_ENABLED` | Set to `true` for GPT-Live on Wireless. Set `LIVE_VOICE` independently. |
+| `REALTIME_MODEL` | Realtime fallback only. Default `gpt-realtime-2.1` (full tier). `gpt-realtime-2.1-mini` is the cheaper tier. |
 | `PERSONA_FILE` | Persona override, if not `persona.md` beside `.env`. |
 | `REALTIME_DEFAULT_MODE` | The boot mode: `group` (default), `one_on_one` or `record`. |
 | `REALTIME_VAD_TYPE` | Turn detection: `server_vad` (default) or `semantic_vad`. |
 | `REALTIME_VAD_SILENCE_DURATION_MS` | Silence before Reachy takes its turn. Default `1000`, so a Mandarin pause mid-sentence doesn't end the turn. |
-| `REALTIME_PARTY_FOLLOWUP_S` | The follow-up window in group mode, counted from when Reachy stops talking. Default `20`. |
+| `LIVE_CONTROL_RECOVERY` | Default `true`. Recheck missed short commands during activity using additional OpenAI transcription. See [privacy and cost](docs/live.md). |
+| `REALTIME_PARTY_FOLLOWUP_S` | Realtime only. The follow-up window in group mode, counted from when Reachy stops talking. Default `20`. |
 | `REALTIME_HOLDOFF_MAX_DEFER_MS` | In group and record mode an answer waits for one continuation at most; this is the safety net for a continuation that never ends. Default `15000`; `0` removes the bound. |
 | `REALTIME_TRANSCRIPTION_MODEL` | Default `gpt-live-transcribe`, which reads the name mid-sentence. `gpt-transcribe` is cheaper and reads it after the turn. |
 | `REALTIME_REASONING_EFFORT` | Session `reasoning.effort`. Default `low`; `off` omits it. |

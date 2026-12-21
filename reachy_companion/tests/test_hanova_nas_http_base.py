@@ -94,10 +94,10 @@ async def test_with_the_base_and_the_nas_answering_the_tv_gets_the_nas_url(monke
 
 @pytest.mark.asyncio
 async def test_a_skip_uses_the_nas_url_too(monkeypatch, configured):
-    """`nas_skip`'s no-confirm path takes the same route."""
+    """Both initial playback and manual advances use the direct NAS route."""
     monkeypatch.setenv("HANOVA_NAS_HTTP_BASE", NAS_BASE)
     _probe(monkeypatch, True)
-    out = await nas.stage_and_cast(dict(VIDEO), None, confirm_cast=False)
+    out = await nas.stage_and_cast(dict(VIDEO), None)
     assert out["ok"] is True and configured[0]["url"] == ENCODED
 
 
@@ -108,7 +108,8 @@ async def test_the_cast_is_still_confirmed_on_the_nas_route(monkeypatch, configu
     monkeypatch.setenv("HANOVA_CAST_CONFIRM_S", "5")
     _probe(monkeypatch, True)
 
-    async def unconfirmed(entity_id: str, *, timeout_s: float) -> Dict[str, Any]:
+    async def unconfirmed(entity_id: str, *, timeout_s: float, expected_content_id: str) -> Dict[str, Any]:
+        assert expected_content_id == ENCODED
         return {"confirmed": False, "state": "off"}
 
     monkeypatch.setattr(nas, "confirm_cast_started", unconfirmed)

@@ -5,10 +5,12 @@ served via the Reachy Mini Apps settings server so users can configure it.
 """
 
 import os
+import hmac
 import json
 import time
 import asyncio
 import logging
+import ipaddress
 import threading
 from typing import TYPE_CHECKING, Any, List, Optional, Coroutine
 from pathlib import Path
@@ -61,7 +63,7 @@ if TYPE_CHECKING:
 
 try:
     # FastAPI is provided by the Reachy Mini Apps runtime
-    from fastapi import FastAPI, Response
+    from fastapi import FastAPI, Request, Response, HTTPException
     from pydantic import BaseModel
     from fastapi.responses import FileResponse
     from starlette.staticfiles import StaticFiles
@@ -77,6 +79,27 @@ logger = logging.getLogger(__name__)
 # `qa.tool`. In /tmp on purpose, so nothing persistent can leave it on.
 QA_FLAG_PATH = "/tmp/reachy_qa"
 _QA_TOOL_TIMEOUT_S = 90.0
+_LIVE_CAMERA_PIN_ENV = "LIVE_CAMERA_CONTROL_PIN"
+
+
+def _is_loopback(host: str | None) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
+
+
+def _local_camera_request(request: Request) -> bool:
+    """Require both the socket peer and browser's URL host to be loopback."""
+    return _is_loopback(request.client.host if request.client else None) and _is_loopback(request.url.hostname)
+
+
+def _camera_pin() -> str:
+    """Read the optional LAN access code without exposing it to the client."""
+    pin = os.getenv(_LIVE_CAMERA_PIN_ENV, "").strip()
+    return pin if len(pin) >= 16 else ""
 
 
 def _detach_framework_root_routes(app: "FastAPI") -> None:
@@ -214,6 +237,7 @@ class LocalStream:
         self._settings_initialized = False
         self._asyncio_loop = None
         self._mic_muted = False  # mic starts live; the UI toggles it via the settings API
+        self._live_control_lock = asyncio.Lock()
         self._audio_warming_up = False
         # Set once the local voice detector has loaded; read (and dropped on a
         # failure) by the microphone reader thread.
@@ -359,11 +383,59 @@ class LocalStream:
 
     def _backend_connected(self) -> bool:
         """Return whether the active handler currently has a realtime connection."""
+        live = self._live_status()
+        if live["model"]:
+            return bool(live["connected"])
         try:
             handler_state = vars(self.handler)
         except TypeError:
             handler_state = {}
         return handler_state.get("connection") is not None
+
+    def _live_status(self) -> dict[str, Any]:
+        """Read the optional Live-specific status from the current handler."""
+        handler = self.handler
+        if callable(getattr(type(handler), "live_status", None)):
+            status = handler.live_status()  # type: ignore[attr-defined]
+            return {
+                "available": bool(status["available"]),
+                "connected": bool(status["connected"]),
+                "sharing": bool(status["sharing"]),
+                "remaining_s": min(120, max(0, int(status["remaining_s"]))),
+                "mode": status["mode"],
+                "model": status["model"],
+            }
+        return {"available": False, "connected": False, "sharing": False, "remaining_s": 0, "mode": "", "model": ""}
+
+    async def _set_live_video(self, enabled: bool) -> dict[str, Any]:
+        """Serialize consent changes on the handler's own conversation loop."""
+        async with self._live_control_lock:
+            handler = self.handler
+            status = self._live_status()
+            if not status["model"]:
+                raise ValueError("Live is not selected.")
+            if enabled:
+                if self._mic_muted or self._restart_requested.is_set() or self._stop_event.is_set():
+                    raise ValueError("Camera sharing requires an active, unmuted session.")
+                if (
+                    not status["available"]
+                    or not status["connected"]
+                    or status["mode"] != "solo"
+                    or status["sharing"]
+                ):
+                    raise ValueError("Camera sharing is unavailable or already active.")
+            await handler.set_video_sharing(enabled)  # type: ignore[attr-defined]
+            # Mute/restart can be requested by another thread while enabling.
+            if enabled and (self._mic_muted or self._restart_requested.is_set() or self._stop_event.is_set()):
+                await handler.set_video_sharing(False)  # type: ignore[attr-defined]
+            return self._live_status()
+
+    async def _change_live_video_on_loop(self, enabled: bool) -> dict[str, Any]:
+        loop = self._asyncio_loop
+        if loop is None or not loop.is_running():
+            raise ValueError("No active conversation session.")
+        future = asyncio.run_coroutine_threadsafe(self._set_live_video(enabled), loop)
+        return await asyncio.shield(asyncio.wrap_future(future))
 
     def _can_rebuild_handler(self) -> bool:
         """Return whether LocalStream can construct handlers for backend changes."""
@@ -565,11 +637,15 @@ class LocalStream:
         return "Applied personality and restarting backend."
 
     async def get_available_voices(self) -> list[str]:
-        """Return the voices available for the Hugging Face backend."""
+        """Return the voices available for the selected backend."""
+        if self._live_status()["model"]:
+            return await self.handler.get_available_voices()
         return get_available_voices()
 
     def get_current_voice(self) -> str:
         """Return the currently selected voice override or profile voice."""
+        if self._live_status()["model"]:
+            return self.handler.get_current_voice()
         if self._voice_override:
             return self._voice_override
         try:
@@ -579,9 +655,11 @@ class LocalStream:
             return get_default_voice()
 
     async def change_voice(self, voice: str) -> str:
-        """Change the voice through the active handler without rebuilding the backend."""
+        """Change the voice through the active handler."""
+        handler = self.handler
+        is_live = bool(self._live_status()["model"])
         try:
-            status = await self.handler.change_voice(voice)
+            status = await handler.change_voice(voice)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -589,12 +667,16 @@ class LocalStream:
             return f"Failed to change voice: {e}"
 
         try:
-            current_voice = self.handler.get_current_voice()
+            current_voice = handler.get_current_voice()
+            if is_live:
+                if isinstance(current_voice, str) and current_voice == voice.strip().lower():
+                    self._persist_env_values({"LIVE_VOICE": current_voice})
+                return status
             if isinstance(current_voice, str) and current_voice.strip():
                 self._voice_override = current_voice
         except Exception as e:
             logger.debug("Could not sync LocalStream voice override after voice change: %s", e)
-        if self._voice_override:
+        if self._voice_override and not is_live:
             self._persist_voice_override(self._voice_override)
         return status
 
@@ -649,6 +731,16 @@ class LocalStream:
             hf_connection_selection = get_hf_connection_selection()
             has_hf_connection = hf_connection_selection.has_target
             backend_connection = self._backend_connection_status()
+            live = self._live_status()
+            if live["model"]:
+                return {
+                    "backend": "live",
+                    "has_key": bool(os.getenv("OPENAI_API_KEY")),
+                    "can_proceed": live["connected"],
+                    "requires_restart": not self._can_rebuild_handler(),
+                    "live": live,
+                    **backend_connection,
+                }
             return {
                 "backend": HF_BACKEND,
                 "has_key": has_hf_connection,
@@ -673,6 +765,84 @@ class LocalStream:
         @settings_app.get("/favicon.ico")
         def _favicon() -> Response:
             return Response(status_code=204)
+
+        # Camera consent belongs only to the local settings HTTP service.
+        # /rpc also reaches remote WebRTC clients and cannot check browser origin
+        # or the peer address.
+        @settings_app.get("/live/status")
+        def _live_camera_status(request: Request, response: Response) -> dict[str, Any]:
+            response.headers["Cache-Control"] = "no-store"
+            local = _local_camera_request(request)
+            return {
+                **self._live_status(),
+                "muted": self._mic_muted,
+                "start_allowed_here": local or bool(_camera_pin()),
+                "pin_required": not local,
+            }
+
+        async def _live_request(request: Request, response: Response) -> dict[str, Any]:
+            response.headers["Cache-Control"] = "no-store"
+            expected_origin = f"{request.url.scheme}://{request.url.netloc}"
+            if request.headers.get("origin") != expected_origin:
+                raise HTTPException(status_code=403, detail="Same-origin request required.")
+            if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+                raise HTTPException(status_code=403, detail="Same-origin request required.")
+            if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                raise HTTPException(status_code=415, detail="JSON request required.")
+            try:
+                body = await request.json()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid request.") from None
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=400, detail="Object required.")
+            return body
+
+        @settings_app.post("/live/mode")
+        async def _live_mode(request: Request, response: Response) -> dict[str, Any]:
+            body = await _live_request(request, response)
+            mode = body.get("mode")
+            if not _local_camera_request(request):
+                raise HTTPException(status_code=403, detail="Local settings required.")
+            if mode not in ("solo", "group"):
+                raise HTTPException(status_code=400, detail="Choose solo or group.")
+
+            async def switch() -> None:
+                async with self._live_control_lock:
+                    state = self._live_status()
+                    if not state["connected"] or state["mode"] not in ("solo", "group"):
+                        raise ValueError("Live conversation unavailable")
+                    await self.handler.set_conversation_mode(mode)  # type: ignore[attr-defined]
+
+            try:
+                await _on_conversation_loop(switch())
+            except (ValueError, RuntimeError, JsonRpcError, TimeoutError):
+                raise HTTPException(status_code=409, detail="Unable to change mode.") from None
+            return self._live_status()
+
+        @settings_app.post("/live/video")
+        async def _live_camera_control(request: Request, response: Response) -> dict[str, Any]:
+            body = await _live_request(request, response)
+            if type(body.get("enabled")) is not bool:
+                raise HTTPException(status_code=400, detail="Explicit camera state required.")
+            enabled = body["enabled"]
+            if enabled:
+                if body.get("consent") is not True:
+                    raise HTTPException(status_code=400, detail="Explicit camera consent required.")
+                if not _local_camera_request(request):
+                    pin = _camera_pin()
+                    supplied = body.get("pin")
+                    if (
+                        not pin
+                        or not isinstance(supplied, str)
+                        or not hmac.compare_digest(pin.encode(), supplied.encode(errors="surrogatepass"))
+                    ):
+                        raise HTTPException(status_code=403, detail="Camera access code required.")
+            if not self._live_status()["model"]:
+                raise HTTPException(status_code=409, detail="Live is not selected.")
+            try:
+                return await self._change_live_video_on_loop(enabled)
+            except ValueError:
+                raise HTTPException(status_code=409, detail="Camera sharing request unavailable.") from None
 
         # ── JSON-RPC control surface (/rpc) ──────────────────────────────
         # The single wire format both the local browser UI and remote WebRTC
@@ -724,10 +894,18 @@ class LocalStream:
             return {"ok": True}
 
         @rpc.method("conversation.mic")  # type: ignore[untyped-decorator]
-        def _rpc_mic(params: dict[str, object]) -> dict[str, object]:
+        async def _rpc_mic(params: dict[str, object]) -> dict[str, object]:
             if "muted" in params:
                 self._mic_muted = bool(params["muted"])
+                mute_hook = getattr(self.handler, "set_mic_muted", None)
+                if callable(mute_hook):
+                    mute_hook(self._mic_muted)
                 logger.info("Microphone %s via /rpc", "muted" if self._mic_muted else "unmuted")
+                if self._mic_muted and self._live_status()["sharing"]:
+                    try:
+                        await self._change_live_video_on_loop(False)
+                    except ValueError:
+                        raise JsonRpcError("camera stop unavailable", reason="not_running") from None
             return {"muted": self._mic_muted}
 
         # Test-only (2026-10-31 QA plan, tier 1): call a tool exactly as the model
@@ -869,7 +1047,7 @@ class LocalStream:
                     await self._sleep_or_restart_requested(delay)
                     continue
 
-            if not has_hf_realtime_target():
+            if not self._live_status()["model"] and not has_hf_realtime_target():
                 self._set_backend_connection_state(
                     "waiting_for_config", f"{HF_REALTIME_WS_URL_ENV} is not configured."
                 )
@@ -934,7 +1112,7 @@ class LocalStream:
         self._init_settings_ui_if_needed()
 
         # If the Hugging Face target is still missing -> wait until provided via the settings UI
-        if not has_hf_realtime_target():
+        if not self._live_status()["model"] and not has_hf_realtime_target():
             self._set_backend_connection_state("waiting_for_config", f"{HF_REALTIME_WS_URL_ENV} is not configured.")
             if self._settings_app is None:
                 logger.error(
@@ -984,7 +1162,13 @@ class LocalStream:
             except asyncio.CancelledError:
                 logger.info("Tasks cancelled during shutdown")
             finally:
-                # Ensure handler connection is closed
+                # A cancelled audio task wakes gather before the handler has
+                # received session.closed. Drain teardown before asyncio.run
+                # cancels tasks again and closes the GStreamer callback loop.
+                for task in self._tasks:
+                    if not task.done() and not task.cancelling():
+                        task.cancel()
+                await asyncio.gather(*self._tasks, return_exceptions=True)
                 await self.handler.shutdown()
 
         asyncio.run(runner())
@@ -1185,6 +1369,7 @@ class LocalStream:
 
     async def play_loop(self) -> None:
         """Fetch outputs from the handler: log text and play audio frames."""
+        speaker_frames = 0
         while not self._stop_event.is_set():
             handler = self.handler
             try:
@@ -1226,6 +1411,9 @@ class LocalStream:
                 audio_frame = audio_to_float32(audio_data)
 
                 self._robot.media.push_audio_sample(audio_frame)
+                speaker_frames += 1
+                if speaker_frames == 10:
+                    logger.info("SDK speaker received playback rate=%d", output_sample_rate)
                 # D-018 / R7: retire that much outstanding audio and push out
                 # the device-buffer estimate. Pure bookkeeping — a lock, some
                 # arithmetic, no await: nothing in the audio path may block.

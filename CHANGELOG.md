@@ -9,6 +9,44 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.43.0] — 2026-12-21 · Named requests in shared rooms
+
+- Require fresh direct address for Live replies and tools in every mode. Handle named stops locally. Recheck missed short transport controls during activity with optional GPT-Live-Transcribe.
+- Keep accepted media jobs alive across conversation, serialize launches and report completion independently. A new question can ask for progress.
+- Verify exact receiver identity and playback state for NAS and YouTube, and image identity for stills. Use GPT Image 2.6 Sunburst for drawings. Keep the existing robot voice effects.
+
+## [1.42.1] — 2026-12-20 · Speaker idle detection
+
+- Ignore the persistent one-bit decoder residue observed after Live speech when tracking speaker activity. Preserve quiet acknowledgements, consonant lead-in and effect tails.
+
+## [1.42.0] — 2026-12-20 · Native GPT-Live turn-taking
+
+- Give GPT-Live control over interruptions, overlapping speech and short acknowledgements in every mode. Local transcript checks still protect tools and visit memory. Stop-sharing requests revoke the camera locally.
+- Route replies through the existing on-robot VoiceFX preset. Allow immediate playback after an operator clear. Keep the same tool definitions and mode restrictions as 1.41.2.
+
+## [1.41.2] — 2026-12-20 · Interruptions and offline TVs
+
+- Yield to an active caller's explicit correction in Mandarin or English.
+- End the playback check early for a Cast receiver Home Assistant has reported unavailable for at least a minute. Preserve the normal cold-start window for a reachable TV or a recent disconnect.
+
+## [1.41.1] — 2026-12-20 · Conversation and media compatibility
+
+- Tuned conversational instructions, joined delayed transcript fragments and switched the Live time tool to the robot clock.
+- Kept playback confirmations audible, checked for natural TV endings and added pause and resume controls during playback. An archive miss requires fresh caller agreement before trying YouTube.
+- Used metadata-only YouTube search for casting, independent of downloadable formats. The music download path retains format selection.
+
+## [1.41.0] — 2026-12-20 · GPT-Live on Reachy Mini Wireless
+
+- Enabled GPT-Live-1.2 on the household robot. The SDK microphone and speaker
+  carry a full-duplex WebRTC conversation with local VoiceFX. The original
+  Realtime backend remains selectable.
+- Added consent-based H.264 video, a local countdown, group and solo switching,
+  a voice picker and a loopback-only SSH helper. See [Live controls](docs/live.md).
+- Separated the Taiwan Mandarin voice instructions from delegated Responses
+  tools. Restricted tools that need verified read-back or enrollment.
+- Recovered the stalled Wireless camera reader and closed the Live session
+  before tearing down audio callbacks. The shared SDK remains at 1.13.0.
+
 ## [1.40.1] — 2026-11-22 · a bare name waits for the caller's own sentence
 
 Fix-only redeploy (wheel sha `0be6d492…`), from the operator's first check of

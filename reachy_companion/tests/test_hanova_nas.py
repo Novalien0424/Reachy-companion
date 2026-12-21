@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from reachy_companion import home_net
-from reachy_companion.hanova import nas, settings, tv_session
+from reachy_companion.hanova import nas, settings, ha_client, tv_session
 from reachy_companion.hanova.confirm import GATE
 from reachy_companion.tools.nas_skip import NasSkip
 from reachy_companion.hanova.music_player import PLAYER
@@ -927,6 +927,46 @@ async def test_a_failed_skip_does_not_consume_a_clip(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_old_playback_does_not_confirm_a_new_trip_or_skip(monkeypatch, tmp_path):
+    """The Cast receiver can accept a command yet keep showing its last clip."""
+    recorded = _stub_transfer(monkeypatch)
+    monkeypatch.setenv("HANOVA_CAST_CONFIRM_S", "0.05")
+    monkeypatch.setattr(ha_client, "_CAST_POLL_S", 0.001)
+    receiver_url = "http://robot.example.invalid/old.mp4"
+
+    async def read_receiver(entity_id, timeout_s=10):
+        return {
+            "ok": True,
+            "result": {"state": "playing", "attributes": {"media_content_id": receiver_url}},
+        }
+
+    monkeypatch.setattr(ha_client, "ha_get_state", read_receiver)
+    deps = _deps(tmp_path)
+    failed = await PlayNasVideo()(deps=deps, top_folder="SENTINEL_TRIP_q4")
+    assert failed["ok"] is False and failed["status"] == "tv_not_responding"
+    assert failed["tv_state"] == "playing"
+    assert "url" not in failed
+    assert nas.remaining() == 0 and not tv_session.active()
+
+    receiver_url = recorded["cast"][-1][1]["url"]
+    played = await PlayNasVideo()(deps=deps, top_folder="SENTINEL_TRIP_q4")
+    assert played["ok"] is True and played["clips_left"] == 1
+    assert tv_session.now_playing()["recast"] == receiver_url
+
+    failed_skip = await NasSkip()(deps=deps)
+    assert failed_skip["ok"] is False and failed_skip["status"] == "tv_not_responding"
+    assert failed_skip["tv_state"] == "playing"
+    assert "url" not in failed_skip
+    assert nas.remaining() == 1
+    assert tv_session.now_playing()["recast"] == receiver_url
+
+    receiver_url = recorded["cast"][-1][1]["url"]
+    skipped = await NasSkip()(deps=deps)
+    assert skipped["ok"] is True and skipped["clips_left"] == 0
+    assert tv_session.now_playing()["recast"] == receiver_url
+
+
+@pytest.mark.asyncio
 async def test_the_trip_session_does_not_survive_a_new_conversation(monkeypatch, tmp_path):
     """Finding 16: the session was a process global that outlived its context."""
     _stub_transfer(monkeypatch)
@@ -1139,7 +1179,12 @@ def _stub_play_video(monkeypatch, *, cast_ok: bool):
             return {"ok": False, "error": "Home Assistant returned HTTP 500"}
         return {"ok": True, "result": []}
 
+    async def confirmed(entity_id, *, timeout_s, expected_youtube_id):
+        assert expected_youtube_id == "vid123"
+        return {"confirmed": True, "state": "playing", "matched": True}
+
     monkeypatch.setattr(module, "ha_run_script", fake_run_script)
+    monkeypatch.setattr(module, "confirm_cast_started", confirmed)
     return module
 
 
@@ -1827,7 +1872,7 @@ async def test_a_youtube_cast_the_tv_never_showed_records_no_video(monkeypatch, 
     """`tv_not_responding` is not a video on screen."""
     module = _stub_play_video(monkeypatch, cast_ok=True)
 
-    async def unconfirmed(entity_id, *, timeout_s):
+    async def unconfirmed(entity_id, *, timeout_s, expected_youtube_id):
         return {"confirmed": False, "state": "off"}
 
     monkeypatch.setattr(module, "confirm_cast_started", unconfirmed)

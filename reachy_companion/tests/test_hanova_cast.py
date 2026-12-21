@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from reachy_companion import home_net
-from reachy_companion.hanova import images, settings, tv_session
+from reachy_companion.hanova import images, settings, tv_session, media_store
 from reachy_companion.tools.youtube import Youtube
 from reachy_companion.tools.play_video import PlayVideo
 from reachy_companion.tools.show_on_tv import ShowOnTv
@@ -84,6 +84,7 @@ def configured(monkeypatch):
     monkeypatch.setenv("HANOVA_CAST_CONFIRM_S", "0")
     monkeypatch.setenv("HANOVA_MEDIA_HTTP_BASE", "http://robot.example.invalid:7860")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("HANOVA_IMAGE_MODEL", raising=False)
     settings.set_media_mount_ready(True)
     home_net.reset_cache()
 
@@ -151,7 +152,8 @@ async def test_play_video_does_not_need_the_lan_base_or_the_mount(monkeypatch, t
 
     monkeypatch.setattr(play_video_module, "ha_run_script", fake_run_script)
     out = await PlayVideo()(deps=_deps(tmp_path), query="a documentary")
-    assert out["ok"] is True
+    assert out["status"] == "playback_unconfirmed"
+    assert "verification is unavailable" in out["error"]
 
 
 @pytest.mark.asyncio
@@ -342,7 +344,7 @@ async def test_play_video_casts_the_resolved_youtube_id(monkeypatch, tmp_path):
 
     monkeypatch.setattr(play_video_module, "ha_run_script", fake_run_script)
     out = await PlayVideo()(deps=_deps(tmp_path), query="a documentary")
-    assert out["ok"] is True and out["status"] == "casting" and out["title"] == "A Film"
+    assert out["ok"] is False and out["status"] == "playback_unconfirmed" and out["title"] == "A Film"
     assert seen["script"] == "tv_show_youtube"
     # Finding 10: the configured cast target is forwarded, not ignored.
     assert seen["data"] == {"youtube_id": "vid123", "entity_id": "media_player.example_tv"}
@@ -438,7 +440,11 @@ async def test_generate_image_writes_the_decoded_png(monkeypatch, tmp_path):
     assert out["filename"] is not None and out["filename"].endswith(".png")
     assert (tmp_path / out["filename"]).read_bytes() == PNG_BYTES
     assert api.seen["prompt"] == "a red bicycle"
-    assert api.seen["model"] == "gpt-image-1"
+    assert api.seen["model"] == "gpt-image-2.6-sunburst"
+    assert api.seen["size"] == "1536x1024"
+    assert api.seen["quality"] == "medium"
+    assert api.seen["output_format"] == "png"
+    assert api.seen["n"] == 1
     assert client.closed is True, "finding 18: the client must be closed on the success path"
 
 
@@ -450,6 +456,35 @@ async def test_the_client_is_closed_even_when_generation_fails(monkeypatch, tmp_
     out = await images.generate_image("anything", tmp_path)
     assert out["ok"] is False
     assert client.closed is True
+
+
+def test_image_client_does_not_retry_paid_requests(monkeypatch):
+    """A lost response cannot trigger another SDK image request."""
+    import openai
+
+    client, _ = _fake_openai()
+    seen = {}
+
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return client
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    assert images.build_client() is client
+    assert seen["max_retries"] == 0
+    assert seen["timeout"] == 180.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoded", ["invalid base64!", "", base64.b64encode(b"not png").decode()])
+async def test_invalid_image_response_is_never_saved(monkeypatch, tmp_path, encoded):
+    """Decode errors and unexpected image formats must stop before publication."""
+    payload = types.SimpleNamespace(data=[types.SimpleNamespace(b64_json=encoded)])
+    client, _ = _fake_openai(payload)
+    monkeypatch.setattr(images, "build_client", lambda: client)
+    out = await images.generate_image("a cat", tmp_path)
+    assert out["ok"] is False and out["filename"] is None
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.asyncio
@@ -559,11 +594,16 @@ async def test_the_images_layer_logs_no_prompt_or_path(monkeypatch, caplog, tmp_
 @pytest.mark.asyncio
 async def test_show_on_tv_generates_serves_and_casts(monkeypatch, tmp_path):
     """End to end: generated PNG lands in the cache and its LAN URL is cast."""
+    import httpx
+    from fastapi import FastAPI
+
     import reachy_companion.tools.show_on_tv as show_on_tv_module
 
-    async def fake_generate(prompt, dest_dir):
-        (dest_dir / "img_abc.png").write_bytes(PNG_BYTES)
-        return {"ok": True, "path": str(dest_dir / "img_abc.png"), "filename": "img_abc.png", "error": None}
+    payload = types.SimpleNamespace(data=[types.SimpleNamespace(b64_json=base64.b64encode(PNG_BYTES).decode())])
+    client, _ = _fake_openai(payload)
+    monkeypatch.setattr(images, "build_client", lambda: client)
+    app = FastAPI()
+    assert media_store.mount_media_routes(app, tmp_path)
 
     seen = {}
 
@@ -572,17 +612,70 @@ async def test_show_on_tv_generates_serves_and_casts(monkeypatch, tmp_path):
         seen["data"] = data
         return {"ok": True, "result": []}
 
-    monkeypatch.setattr(show_on_tv_module.images, "generate_image", fake_generate)
     monkeypatch.setattr(show_on_tv_module, "ha_run_script", fake_run_script)
 
     out = await ShowOnTv()(deps=_deps(tmp_path), request="draw a cat")
-    assert out["ok"] is True and out["status"] == "casting"
+    assert out["ok"] is True and out["status"] == "cast_dispatched" and out["confirmed"] is None
     assert seen["script"] == "tv_show_image_url"
-    assert seen["data"]["url"] == "http://robot.example.invalid:7860/hanova-media/images/img_abc.png"
+    assert seen["data"]["url"] == out["url"]
+    assert out["url"].startswith("http://robot.example.invalid:7860/hanova-media/images/img_")
+    assert out["url"].endswith(".png")
     assert seen["data"]["media_type"] == "image/png"
     assert seen["data"]["entity_id"] == "media_player.example_tv"
     # Finding 7: the request must not travel into Home Assistant's logbook.
     assert "title" not in seen["data"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+        response = await http.get(out["url"])
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == PNG_BYTES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "app", "matching", "confirmed"),
+    [
+        ("playing", "Default Media Receiver", False, False),
+        ("idle", "Default Media Receiver", False, False),
+        ("idle", "Default Media Receiver", True, True),
+        ("idle", "YouTube", True, False),
+        ("playing", "Default Media Receiver", True, True),
+        ("buffering", "Default Media Receiver", True, False),
+        ("off", "Default Media Receiver", True, False),
+    ],
+)
+async def test_show_on_tv_confirms_the_new_picture_only(monkeypatch, tmp_path, state, app, matching, confirmed):
+    """Still images may report idle, but only this URL identifies the new image."""
+    module = importlib.import_module(_SHOW_ON_TV)
+    monkeypatch.setenv("HANOVA_CAST_CONFIRM_S", "0.02")
+    monkeypatch.setattr(module, "_IMAGE_POLL_S", 0.001)
+    url = "http://robot.example.invalid:7860/hanova-media/images/new.png"
+
+    async def fake_generate(prompt, dest_dir):
+        return {"ok": True, "filename": "new.png", "error": None}
+
+    async def fake_cast(script, fields, timeout_s):
+        assert fields["url"] == url
+        return {"ok": True, "result": []}
+
+    async def fake_state(entity_id, timeout_s):
+        return {
+            "ok": True,
+            "result": {
+                "state": state,
+                "attributes": {"app_name": app, "media_content_id": url if matching else "stale"},
+            },
+        }
+
+    monkeypatch.setattr(images, "generate_image", fake_generate)
+    monkeypatch.setattr(module, "ha_run_script", fake_cast)
+    monkeypatch.setattr(module, "ha_get_state", fake_state)
+    tv_session.mark_started("nas")
+    out = await ShowOnTv()(_deps(tmp_path), request="draw a cat")
+    assert out["ok"] is confirmed
+    assert out["url"] == url
+    assert out["status"] == ("casting" if confirmed else "tv_not_responding")
+    assert tv_session.active() is not confirmed
 
 
 @pytest.mark.asyncio
@@ -590,6 +683,25 @@ async def test_show_on_tv_rejects_an_empty_request(tmp_path):
     """An empty prompt must not reach the Images API."""
     out = await ShowOnTv()(deps=_deps(tmp_path), request="   ")
     assert out["ok"] is False
+
+
+@pytest.mark.asyncio
+async def test_show_on_tv_keeps_the_generated_link_when_cast_fails(monkeypatch, tmp_path):
+    """A failed cast should not require paying for another image to inspect it."""
+    module = importlib.import_module(_SHOW_ON_TV)
+    payload = types.SimpleNamespace(data=[types.SimpleNamespace(b64_json=base64.b64encode(PNG_BYTES).decode())])
+    client, _ = _fake_openai(payload)
+    monkeypatch.setattr(images, "build_client", lambda: client)
+
+    async def fake_cast(script, fields, timeout_s):
+        return {"ok": False, "error": "SENTINEL_PRIVATE_x7"}
+
+    monkeypatch.setattr(module, "ha_run_script", fake_cast)
+    out = await ShowOnTv()(_deps(tmp_path), request="draw a cat")
+    assert out["ok"] is False and out["status"] == "cast_failed"
+    assert "SENTINEL_PRIVATE_x7" not in str(out)
+    filename = out["url"].rsplit("/", 1)[1]
+    assert (media_store.media_dir("images", tmp_path) / filename).read_bytes() == PNG_BYTES
 
 
 def test_both_tools_reach_the_model_session():
@@ -627,8 +739,9 @@ async def test_play_video_reports_a_dark_tv_instead_of_success(monkeypatch, tmp_
     async def script_ok(name, fields, **kwargs):
         return {"ok": True, "result": None}
 
-    async def stays_off(entity_id, *, timeout_s):
+    async def stays_off(entity_id, *, timeout_s, expected_youtube_id):
         assert entity_id == "media_player.example_tv" and timeout_s == 5.0
+        assert expected_youtube_id == "vid123"
         return {"confirmed": False, "state": "off"}
 
     monkeypatch.setattr(f"{_PLAY_VIDEO}.ha_run_script", script_ok)
@@ -650,13 +763,41 @@ async def test_play_video_still_succeeds_when_the_tv_confirms(monkeypatch, tmp_p
     async def script_ok(name, fields, **kwargs):
         return {"ok": True, "result": None}
 
-    async def confirms(entity_id, *, timeout_s):
+    async def confirms(entity_id, *, timeout_s, expected_youtube_id):
+        assert expected_youtube_id == "vid123"
         return {"confirmed": True, "state": "playing"}
 
     monkeypatch.setattr(f"{_PLAY_VIDEO}.ha_run_script", script_ok)
     monkeypatch.setattr(f"{_PLAY_VIDEO}.confirm_cast_started", confirms)
     out = await PlayVideo()(_deps(tmp_path), query="anything")
     assert out == {"ok": True, "status": "casting", "title": "A Video", "video_id": "vid123"}
+
+
+@pytest.mark.asyncio
+async def test_play_video_loaded_without_progress_stays_controllable(monkeypatch, tmp_path):
+    """The matching receiver can be stopped or paused even without launch confirmation."""
+    monkeypatch.setenv("HANOVA_CAST_CONFIRM_S", "5")
+    monkeypatch.setattr(
+        f"{_PLAY_VIDEO}.ytdlp.search",
+        lambda query, cap: {"ok": True, "id": "vid123", "title": "A Video", "error": None},
+    )
+    dispatched = []
+
+    async def script_ok(name, fields, **kwargs):
+        dispatched.append(fields)
+        return {"ok": True}
+
+    async def loaded(entity_id, *, timeout_s, expected_youtube_id):
+        assert expected_youtube_id == "vid123"
+        return {"confirmed": False, "state": "buffering", "matched": True}
+
+    monkeypatch.setattr(f"{_PLAY_VIDEO}.ha_run_script", script_ok)
+    monkeypatch.setattr(f"{_PLAY_VIDEO}.confirm_cast_started", loaded)
+    out = await PlayVideo()(_deps(tmp_path), query="anything")
+    assert out["ok"] is False and out["status"] == "playback_unconfirmed"
+    assert "loaded on the TV" in out["error"] and "playback has not been confirmed" in out["error"]
+    assert tv_session.now_playing()["recast"] == "vid123"
+    assert dispatched == [{"youtube_id": "vid123", "entity_id": "media_player.example_tv"}]
 
 
 # --- a NAS clip handed to the YouTube search (2026-10-29, live) ---------------
@@ -721,7 +862,7 @@ async def test_play_video_hands_a_family_clip_back_to_nas(tmp_path, home_archive
 async def test_play_video_searches_words_even_when_they_are_a_clip_title(tmp_path, home_archive):
     """D-038: 「幫我從 YouTube 找…」 goes to YouTube, whatever the words. Code does not pick the source."""
     out = await PlayVideo()(deps=_deps(tmp_path), query="2020 SENTINEL_PLACE_q5 harbour at dusk")
-    assert out["ok"] is True and out["status"] == "casting"
+    assert out["status"] == "playback_unconfirmed"
     assert home_archive == ["search:2020 SENTINEL_PLACE_q5 harbour at dusk", "script:tv_show_youtube"]
 
 
@@ -729,5 +870,5 @@ async def test_play_video_searches_words_even_when_they_are_a_clip_title(tmp_pat
 async def test_play_video_still_searches_a_place_that_is_also_a_trip(tmp_path, home_archive):
     """A bare place names no clip: 「看看那個地方的介紹影片」 is a fair YouTube search."""
     out = await PlayVideo()(deps=_deps(tmp_path), query="SENTINEL_PLACE_q5")
-    assert out["ok"] is True and out["status"] == "casting"
+    assert out["status"] == "playback_unconfirmed"
     assert home_archive == ["search:SENTINEL_PLACE_q5", "script:tv_show_youtube"]

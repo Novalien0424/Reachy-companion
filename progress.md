@@ -5,6 +5,24 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.43.0 installed on Wireless, 2026-12-21.** Every Live mode requires
+a new direct name. Accepted media work continues through room speech.
+Two real NAS clips, named transport controls and one generated picture
+reached the Streamer. The YouTube ID matched but motion remains unverified.
+See [test results](docs/live-tests.md), [controls](docs/live.md) and D-055.
+
+### 20 December release
+
+**1.42.1 installed on Wireless, 2026-12-20.** GPT-Live-1.2 is enabled with
+Bailin and the existing robot voice effects. GPT-Live handles overlap and
+interruption in every mode. Tool permissions are separate from speech. See [test results](docs/live-tests.md)
+and [controls](docs/live.md). Reachy now targets the new Google TV Streamer.
+A silent MP4 served from Reachy advanced across pause and resume, then
+stopped. The YouTube app loaded the correct ID but reported buffering
+at zero. The old Chromecast HD was unavailable.
+
+### Previous release
+
 **v1.40.1 INSTALLED (2026-11-22 11:08 UTC, wheel `0be6d492`); Reachy asleep
 (go_to_sleep by voice, app stopped), TV off.** Fix-only, from the operator's
 first check of 1.40.0 (10:43–10:51 UTC, 多人).
@@ -122,6 +140,13 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Run the remaining Live room checks with an idle, connected Cast receiver.
+Verify the exact video and its progress, pause, resume, stop and NAS skip.
+Retest interruptions by a real speaker during a reply and after a name pause.
+See `LIVE-1412-ROOM` in the feature list.
+
+### Prior Realtime checks
 
 1. **Operator, about five minutes in 多人 (the plan's N5):** over a long reply
    say 「瑞奇」 and wait; say 「瑞奇，停一下，我想問你…」 in one breath; talk to

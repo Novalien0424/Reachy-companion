@@ -191,8 +191,8 @@ async def _resume_tv(entity: str) -> Dict[str, Any]:
     if mark is None:
         return tv
     again = await recast_from_bookmark(entity, mark)
-    if again["result"] == "resumed":
-        # On the TV again; this also clears the bookmark.
+    if again["result"] == "resumed" or again.get("matched"):
+        # Controllable on the TV again; this also clears the bookmark.
         tv_session.mark_started(str(mark["kind"]), title=mark.get("title"), place=mark.get("place"),
                                 recast=str(mark["recast"]))
     return again
@@ -357,13 +357,20 @@ class ResumePlayback(Tool):
             )
         if tv is not None and tv["result"] == "not_started":
             problems.append(
-                "The stopped video was sent to the TV again, but the TV shows no playback; it may be off. Ask them "
-                "to check that the TV is on, then try again; do not say it is playing."
+                tv.get("error") or (
+                    "The stopped video was sent to the TV again, but the TV shows no playback; it may be off. Ask them "
+                    "to check that the TV is on, then try again; do not say it is playing."
+                )
             )
+        if tv is not None and tv["result"] == "playback_unconfirmed":
+            problems.append(tv["error"])
         if tv is not None and tv["result"] == "unreachable":
             problems.append(_unreachable("resumed"))
         if problems:
-            return _failure("resumed", resumed, _done_sentences("resumed", resumed) + problems, titles)
+            failure = _failure("resumed", resumed, _done_sentences("resumed", resumed) + problems, titles)
+            if tv is not None and tv["result"] == "playback_unconfirmed":
+                failure.update(status="playback_unconfirmed", tv_state=tv.get("state") or "unknown")
+            return failure
         if resumed:
             return {"ok": True, "status": "resumed", "resumed": resumed, **titles}
         if playing:

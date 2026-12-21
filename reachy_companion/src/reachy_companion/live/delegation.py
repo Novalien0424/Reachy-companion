@@ -1,0 +1,602 @@
+"""Responses delegation for a single Live session and its local tools.
+
+The Live continuation commands address the session's current backend response,
+so a superseded delegation must never submit outputs into its successor.
+"""
+
+from __future__ import annotations
+import os
+import re
+import copy
+import json
+import time
+import uuid
+import base64
+import asyncio
+import logging
+import binascii
+from typing import Any
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from dataclasses import field, dataclass
+from collections.abc import Callable, Awaitable
+
+from jsonschema import Draft202012Validator
+
+from reachy_companion.hanova import settings
+from reachy_companion.toolboxes import CORE_TOOL_NAMES
+from reachy_companion.live.behavior import backend_instructions
+from reachy_companion.live.media_work import CONTROL_SPEC, MediaWork, media_request
+from reachy_companion.tools.core_tools import Tool, ToolDependencies, get_tools
+from reachy_companion.conversation_mode import ConversationMode
+
+
+logger = logging.getLogger(__name__)
+
+# These require a playback/confirmation protocol or have no useful Live meaning.
+_BLOCKED = {"email_send", "wait_for_user"}
+_STILL_TOOLS = {"camera", "look_around"}
+_ACTION_LIMITS = {"drive": {"list"}, "face": {"identify"}}
+# Camera permission is based on caller speech, independently of the model's
+# proposed function arguments. Each explicit request grants a single still.
+_STILL_REQUEST = re.compile(
+    r"拍(?:一張|張|照|個照)|照(?:一張|張)相|看(?:一|了)?下|看看|看著|看到什麼|看得到|看得見|"
+    r"看我|看這|看那|看左|看右|看上|看下|我(?:穿|拿|手上)|(?:左|右|上|下)邊(?:有|是)什麼|"
+    r"\b(?:take (?:a |one )?(?:photo|picture|snapshot)|look at|look (?:left|right|up|down)|"
+    r"what (?:do|can) you see|what am i (?:holding|wearing))\b",
+    re.IGNORECASE,
+)
+_STILL_DENIAL = re.compile(r"不要|別拍|別看|不用拍|不用看|停止|\b(?:don't|do not|stop|never)\b", re.IGNORECASE)
+_MAX_STILL_AGE_S = 15.0
+_MAX_IMAGE_BASE64 = 2_000_000
+
+
+def _clock_result(args: dict[str, Any]) -> dict[str, Any]:
+    """Read both time zones at the same instant without a network round trip."""
+    primary = args.get("timezone") or os.getenv("HANOVA_TZ") or "Asia/Taipei"
+    other = args.get("compare_timezone")
+    try:
+        here = datetime.now(ZoneInfo(primary))
+        result = {"timezone": primary, "time": here.isoformat(timespec="seconds"), "weekday": here.strftime("%A")}
+        if other:
+            there = here.astimezone(ZoneInfo(other))
+            result.update(
+                compare_timezone=other,
+                compare_time=there.isoformat(timespec="seconds"),
+                compare_weekday=there.strftime("%A"),
+            )
+        return result
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return {"error": "Unknown time zone. Use an IANA name such as Asia/Taipei."}
+
+
+@dataclass
+class _Response:
+    delegation_id: str
+    response_id: str
+    mode: ConversationMode
+    sharing: bool
+    authorized: bool
+    request: str | None = None
+    youtube_needs_consent: bool = False
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    started_actions: set[tuple[str, str]] = field(default_factory=set)
+    created: bool = False
+    complete: bool = False
+    continuing: bool = False
+
+
+class LiveDelegation:
+    """Bridge managed Responses events and the configured local registry."""
+
+    def __init__(
+        self,
+        deps: ToolDependencies,
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+        allowed: Callable[[], bool],
+        mode: Callable[[], ConversationMode],
+        sharing: Callable[[], bool],
+        *,
+        claim: Callable[[], bool] | None = None,
+        request: Callable[[], str] | None = None,
+        permit_reply: Callable[[], None] | None = None,
+    ) -> None:
+        """Bind dependencies and turn-policy callbacks for one session."""
+        self._deps = deps
+        self._send = send
+        self._allowed = allowed
+        self._mode = mode
+        self._sharing = sharing
+        self._claim = claim
+        self._request = request
+        self._permit_reply = permit_reply
+        self.media = MediaWork(self._announce, self._can_report)
+        self._session_id: str | None = None
+        self._active: _Response | None = None
+        self._delegations: set[str] = set()
+        self._responses: set[str] = set()
+        self._calls: set[str] = set()
+        self._commands: dict[str, str] = {}
+        self.farewell_requested = False
+        self.recovered_skip = False
+        self._event_ids: set[str] = set()
+        self._uncertain_actions: set[tuple[str, str]] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._execution_lock = asyncio.Lock()
+        self._closed = False
+        self._invalid_config = False
+        self._advertised: set[str] = set()
+        self._transcript = ""
+        self._transcript_end_ms: int | float | None = None
+        self._transcript_at = 0.0
+        self._still_used_at = 0.0
+
+    def _available_spec(self, tool: Tool) -> dict[str, Any] | None:
+        if tool.name not in CORE_TOOL_NAMES or tool.name in _BLOCKED:
+            # Arbitrary extra MCP tools can perform writes without Reachy's
+            # confirmation controls. The known read-only search/time names
+            # are already included in CORE_TOOL_NAMES.
+            return None
+        if self._mode() is ConversationMode.RECORD and tool.name not in {
+            "set_conversation_mode",
+            "go_to_sleep",
+            "summarize_conversation",
+        }:
+            return None
+        if tool.name == "summarize_conversation" and self._mode() is not ConversationMode.RECORD:
+            return None
+        if tool.name in _STILL_TOOLS and not self._deps.camera_enabled:
+            return None
+        if tool.name == "face" and (
+            not self._deps.camera_enabled or self._deps.face_recognizer is None or self._sharing()
+        ):
+            return None
+        if tool.name == "set_conversation_mode" and self._deps.set_conversation_mode is None:
+            return None
+        if tool.name == "go_to_sleep" and self._deps.go_to_sleep is None:
+            return None
+        spec = copy.deepcopy(tool.spec())
+        schema = spec["parameters"]
+        properties = schema.get("properties", {})
+        if tool.name in _ACTION_LIMITS:
+            actions = properties["action"]["enum"]
+            properties["action"]["enum"] = [a for a in actions if a in _ACTION_LIMITS[tool.name]]
+            if tool.name == "drive":
+                spec["description"] = "List files in the user's configured Google Drive."
+                properties.pop("confirm", None)
+                properties.pop("file_id", None)
+                properties.pop("name", None)
+            elif tool.name == "face":
+                spec["description"] = "Identify the person in front of the robot using local face recognition."
+                properties.pop("name", None)
+        if tool.name in _STILL_TOOLS:
+            spec["description"] += " Use only for one still explicitly requested by the caller."
+        if tool.name == "home_control" and (not settings.ha_url() or not settings.ha_token()):
+            return None
+        # Empty target enums cannot form a valid Responses tool schema.
+        if any(prop.get("enum") == [] for prop in properties.values()):
+            return None
+        if tool.name in settings.TOOL_PREREQS and not settings.tool_available(tool.name):
+            return None
+        if tool.name == "drive" and not settings.tool_available("drive_list"):
+            return None
+        if tool.name == "youtube" and not settings.tool_available("play_video"):
+            return None
+        if tool.name == "draw_picture" and not settings.tool_available("show_on_tv"):
+            return None
+        if tool.name == "nas":
+            prerequisites = {"list": "nas_video_query", "play": "play_nas_video", "skip": "nas_skip"}
+            actions = properties["action"]["enum"]
+            properties["action"]["enum"] = [a for a in actions if settings.tool_available(prerequisites[a])]
+            if not properties["action"]["enum"]:
+                return None
+        if tool.name == "music" and not settings.tool_available("play_music"):
+            properties["action"]["enum"].remove("play")
+        schema["additionalProperties"] = False
+        return {**spec, "strict": False}
+
+    def config(self) -> dict[str, Any]:
+        """Build a Responses configuration without hosted tools or extra audio."""
+        specs = [spec for tool in get_tools().values() if (spec := self._available_spec(tool)) is not None]
+        if any(s["name"] in {"nas", "music", "draw_picture", "youtube"} for s in specs):
+            specs.append(copy.deepcopy(CONTROL_SPEC))
+        self._advertised = {spec["name"] for spec in specs}
+        return {
+            "type": "responses",
+            "responses": {
+                "model": "gpt-6-luna",
+                "instructions": backend_instructions(),
+                "tools": specs,
+                "tool_choice": "auto",
+                "parallel_tool_calls": False,
+                "max_output_tokens": 1024,
+                "reasoning": {"effort": "low"},
+                "include_input_audio": False,
+            },
+        }
+
+    @property
+    def busy(self) -> bool:
+        """Whether backend work or local execution is outstanding."""
+        return self.media.busy or self._active is not None or any(not task.done() for task in self._tasks)
+
+    async def recover_skip(self) -> None:
+        """Use the same session media slot and registry for a missed named NAS skip."""
+        if self.media.busy or self.recovered_skip or not self._can_report() or "nas" not in self._advertised:
+            return
+        tool = get_tools().get("nas")
+        if tool is None or not settings.tool_available("nas_skip"):
+            return
+        self.recovered_skip = True
+
+        async def execute() -> dict[str, Any]:
+            if not self._can_report() or self._mode() is ConversationMode.RECORD:
+                return {"error": "NAS playback is unavailable."}
+            return await tool(self._deps, action="skip")
+
+        # Announce via the session completion channel. No new backend call ID exists.
+        await self.media.run(uuid.uuid4().hex, "nas", execute, lambda: False)
+
+    def _can_report(self) -> bool:
+        return not self._closed and not self._invalid_config and not self._deps.sleep_requested and self._allowed()
+
+    async def _announce(self, event: dict[str, Any]) -> None:
+        if self._permit_reply is not None:
+            self._permit_reply()
+        await self._send(event)
+
+    def cancel(self, *, include_media: bool = True) -> None:
+        """Invalidate this delegation after a trusted correction or explicit stop."""
+        if include_media:
+            self.media.cancel()
+        if self._active is not None:
+            self._uncertain_actions.update(self._active.started_actions)
+        self._active = None
+        self._transcript = ""
+        self._still_used_at = time.monotonic()
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        for task in self._tasks:
+            if task is not current:
+                task.cancel()
+
+    async def shutdown(self) -> None:
+        """Stop accepting new work and await cancellation of local execution."""
+        self._closed = True
+        self.cancel(include_media=False)
+        await self.media.shutdown()
+        tasks = [task for task in self._tasks if task is not asyncio.current_task()]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _observe_transcript(self, event: dict[str, Any]) -> None:
+        delta = event.get("delta")
+        if not isinstance(delta, str) or not delta:
+            return
+        start = event.get("start_ms")
+        end = event.get("end_ms")
+        now = time.monotonic()
+        if now - self._transcript_at > 2 or (
+            isinstance(start, (int, float))
+            and self._transcript_end_ms is not None
+            and start - self._transcript_end_ms > 1200
+        ):
+            self._transcript = ""
+        self._transcript = (self._transcript + delta)[-512:]
+        self._transcript_at = now
+        if isinstance(end, (int, float)):
+            self._transcript_end_ms = end
+
+    async def handle(self, event: dict[str, Any]) -> None:
+        """Consume one wire event without waiting on tool or transport I/O."""
+        if self._closed:
+            return
+        event_id = event.get("event_id")
+        if isinstance(event_id, str):
+            if event_id in self._event_ids:
+                return
+            self._event_ids.add(event_id)
+        kind = event.get("type")
+        if kind == "session.started":
+            session = event.get("session", {})
+            if isinstance(session, dict) and isinstance(session.get("id"), str):
+                if self._session_id is not None and self._session_id != session["id"]:
+                    self.cancel()
+                    self._closed = True
+                self._session_id = session["id"]
+            return
+        if self._session_id and event.get("session_id", self._session_id) != self._session_id:
+            return
+        if kind == "session.closed":
+            self._closed = True
+            self.cancel()
+            return
+        if kind == "session.input_transcript.delta":
+            self._observe_transcript(event)
+            return
+        if kind == "error":
+            error = event.get("error", {})
+            if isinstance(error, dict):
+                client_event_id = error.get("client_event_id")
+                if error.get("code") == "responses_validation_failed":
+                    self._invalid_config = True
+                    self.cancel()
+                    logger.warning("Live Responses configuration rejected")
+                elif (
+                    self._active is not None
+                    and isinstance(client_event_id, str)
+                    and self._commands.get(client_event_id) == self._active.delegation_id
+                ):
+                    self.cancel(include_media=False)
+                    logger.warning("Live Responses continuation command rejected")
+            return
+        if self._invalid_config:
+            return
+        if kind == "session.delegation.created":
+            delegation = event.get("delegation", {})
+            if not isinstance(delegation, dict) or delegation.get("target") != "responses":
+                return
+            delegation_id = delegation.get("id")
+            response_id = delegation.get("response_id")
+            if not isinstance(delegation_id, str) or delegation_id in self._delegations:
+                return
+            if not isinstance(response_id, str) or response_id in self._responses:
+                return
+            # A new delegation owns the continuation channel. Previously
+            # submitted media belongs to the session, not to that channel.
+            if self._active is not None:
+                self._uncertain_actions.update(self._active.started_actions)
+            self._active = None
+            # Let an already submitted operation finish. _current prevents stale replies.
+            self._delegations.add(delegation_id)
+            self._responses.add(response_id)
+            self._active = _Response(
+                delegation_id,
+                response_id,
+                self._mode(),
+                self._sharing(),
+                self._allowed() and (self._claim is None or self._claim()),
+                request=self._request() if self._request else None,
+                youtube_needs_consent=self._deps.youtube_needs_consent,
+            )
+            return
+        active = self._active
+        if kind != "response.event" or active is None or event.get("delegation_id") != active.delegation_id:
+            return
+        nested = event.get("event", {})
+        if not isinstance(nested, dict):
+            return
+        nested_kind = nested.get("type")
+        response = nested.get("response", {})
+        response_id = response.get("id") if isinstance(response, dict) else None
+        if nested_kind == "response.created":
+            if response_id == active.response_id:
+                active.created = True
+            elif active.continuing and isinstance(response_id, str) and response_id not in self._responses:
+                self._responses.add(response_id)
+                self._active = _Response(
+                    active.delegation_id,
+                    response_id,
+                    active.mode,
+                    active.sharing,
+                    active.authorized,
+                    request=active.request,
+                    youtube_needs_consent=active.youtube_needs_consent,
+                    started_actions=active.started_actions,
+                    created=True,
+                )
+            return
+        if not active.created or (response_id is not None and response_id != active.response_id):
+            return
+        if nested.get("response_id", active.response_id) != active.response_id:
+            return
+        if nested_kind == "response.output_item.done" and not active.complete:
+            item = nested.get("item", {})
+            if isinstance(item, dict) and item.get("type") == "function_call":
+                call_id = item.get("call_id")
+                if isinstance(call_id, str) and call_id not in self._calls:
+                    self._calls.add(call_id)
+                    active.calls.append(item)
+        elif nested_kind == "response.completed" and not active.complete:
+            active.complete = True
+            if not active.calls:
+                self._active = None
+                return
+            task = asyncio.create_task(self._run_batch(active), name="live-tool-batch")
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        elif nested_kind in {"response.failed", "response.incomplete", "response.cancelled", "error"}:
+            self.cancel(include_media=False)
+            logger.warning("Live backend response ended without completion")
+
+    def _current(self, active: _Response) -> bool:
+        return not self._closed and not self._invalid_config and self._active is active
+
+    def _can_execute(self, active: _Response) -> bool:
+        return (
+            self._current(active)
+            and active.authorized
+            and self._allowed()
+            and active.mode is self._mode()
+            and active.sharing == self._sharing()
+            and not self._deps.sleep_requested
+        )
+
+    def _take_still_permission(self, active: _Response) -> bool:
+        if (
+            self._transcript_at <= self._still_used_at
+            or time.monotonic() - self._transcript_at > _MAX_STILL_AGE_S
+            or not _STILL_REQUEST.search(active.request if active.request is not None else self._transcript)
+            or _STILL_DENIAL.search(self._transcript)
+        ):
+            return False
+        self._still_used_at = time.monotonic()
+        self._transcript = ""
+        return True
+
+    async def _invoke(self, active: _Response, item: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        name = item.get("name")
+        if not self._can_execute(active):
+            return {"error": "Action is no longer permitted in the current turn."}, None
+        if not isinstance(name, str) or name not in self._advertised:
+            return {"error": "Tool is unavailable in this Live session."}, None
+        if name == "media_task":
+            try:
+                control = json.loads(item.get("arguments", ""))
+            except (TypeError, ValueError):
+                control = None
+            if control == {"action": "cancel"}:
+                if active.request is not None and not re.search(
+                    r"^(?:請|幫我|先|please\s+)*(?:取消|停止|cancel\b|stop\b)", active.request, re.I
+                ):
+                    return {"error": "Cancellation requires a direct named stop."}, None
+                self.media.cancel()
+            elif control != {"action": "status"}:
+                return {"error": "Invalid media task command."}, None
+            return self.media.status(), None
+        tool = get_tools().get(name)
+        spec = self._available_spec(tool) if tool is not None else None
+        if tool is None or spec is None:
+            return {"error": "Tool is no longer available."}, None
+        try:
+            args = json.loads(item.get("arguments", ""))
+        except (TypeError, ValueError):
+            return {"error": "Tool arguments must be a JSON object."}, None
+        if not isinstance(args, dict) or not Draft202012Validator(spec["parameters"]).is_valid(args):
+            return {"error": "Tool arguments do not match the permitted schema."}, None
+        if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
+            return {"status": "already_submitted", "instruction": "Do not retry this skip."}, None
+        if name == "music" and args.get("action") == "stop" and active.request is not None:
+            return {"error": "Only a direct named stop can stop playback. It is handled locally."}, None
+        if name in _STILL_TOOLS and not self._take_still_permission(active):
+            return {"error": "A fresh explicit caller request is required for a still picture."}, None
+        if name == "pollen_robotics_reachy_mini_time_tool__get_time":
+            return _clock_result(args), None
+        fingerprint = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+        if fingerprint in self._uncertain_actions:
+            return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
+        # A repeated request cannot dispatch twice in a continuation.
+        # A new, separately addressed request gets a fresh delegation.
+        launch = media_request(name, args.get("action"))
+        if not launch:
+            active.started_actions.add(fingerprint)
+        # A NAS miss requires a new caller turn, not another backend response.
+        # Keep the existing YouTube facade's consent check and refusal even if
+        # delayed transcript activity changes the shared flag mid-delegation.
+        if name == "youtube" and active.youtube_needs_consent:
+            self._deps.youtube_needs_consent = True
+            launch = False
+
+        async def execute() -> dict[str, Any]:
+            if not self._can_execute(active):
+                return {"error": "Action permission changed before launch."}
+            return await tool(self._deps, **args)
+
+        try:
+            if launch:
+                result = await self.media.run(active.delegation_id, name, execute, lambda: self._current(active))
+            else:
+                if name == "go_to_sleep" or (name == "music" and args.get("action") == "stop"):
+                    self.media.cancel()
+                result = await execute()
+        except asyncio.CancelledError:
+            self._uncertain_actions.add(fingerprint)
+            raise
+        except Exception:
+            self._uncertain_actions.add(fingerprint)
+            logger.warning("Live tool execution failed")
+            return {"error": "Tool execution failed; verify the action's outcome before retrying."}, None
+        if name == "nas" and self._deps.youtube_needs_consent:
+            active.youtube_needs_consent = True
+        if not isinstance(result, dict):
+            return {"error": "Tool returned an invalid result."}, None
+        result = dict(result)
+        result.pop("url", None)  # Keep robot-local image and media URLs on the robot.
+        image = result.pop("b64_im", None)
+        if image is not None:
+            if name not in _STILL_TOOLS or not self._can_execute(active):
+                return {"error": "Image is no longer authorized."}, None
+            if not isinstance(image, str) or len(image) > _MAX_IMAGE_BASE64:
+                return {"error": "Still picture exceeds the supported size."}, None
+            try:
+                jpeg = base64.b64decode(image, validate=True)
+            except (ValueError, binascii.Error):
+                return {"error": "Still picture is invalid."}, None
+            if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
+                return {"error": "Still picture is not a JPEG."}, None
+            result["image_attached"] = True
+        return result, image
+
+    async def _command(self, active: _Response, event: dict[str, Any]) -> None:
+        event_id = "live_" + uuid.uuid4().hex
+        self._commands[event_id] = active.delegation_id
+        await self._send({**event, "event_id": event_id})
+
+    async def _run_batch(self, active: _Response) -> None:
+        try:
+            async with self._execution_lock:
+                for call in active.calls:
+                    if not self._current(active):
+                        return
+                    result, image = await self._invoke(active, call)
+                    if not self._current(active):
+                        return
+                    # Sleep intentionally closes microphone/turn permission
+                    # before the backend can produce the farewell.
+                    sleeping = call.get("name") == "go_to_sleep" and result.get("status") == "sleeping_soon"
+                    if sleeping:
+                        self.farewell_requested = True
+                    mode_switched = (
+                        call.get("name") == "set_conversation_mode"
+                        and result.get("ok") is True
+                        and result.get("mode") == self._mode().value
+                    )
+                    if not sleeping and not mode_switched and not self._can_execute(active):
+                        result, image = (
+                            {"error": "Action permission changed; previous outcome may be uncertain."},
+                            None,
+                        )
+                    if image is not None:
+                        await self._command(
+                            active,
+                            {
+                                "type": "response.item.create",
+                                "item": {
+                                    "type": "message",
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "input_image",
+                                            "image_url": f"data:image/jpeg;base64,{image}",
+                                            "detail": "auto",
+                                        }
+                                    ],
+                                },
+                            },
+                        )
+                    if not self._current(active):
+                        return
+                    await self._command(
+                        active,
+                        {
+                            "type": "response.item.create",
+                            "item": {
+                                "type": "function_call_output",
+                                "call_id": call["call_id"],
+                                "output": json.dumps(result, ensure_ascii=False),
+                            },
+                        },
+                    )
+                if self._current(active):
+                    active.continuing = True
+                    if active.authorized and self._permit_reply is not None:
+                        self._permit_reply()
+                    await self._command(active, {"type": "response.create"})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if self._current(active):
+                self.cancel(include_media=False)
+            logger.warning("Live tool result could not be delivered; outcome may be uncertain")

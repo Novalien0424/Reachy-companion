@@ -49,11 +49,11 @@ class NasSkip(Tool):
 
         assert video is not None and token is not None
         logger.info("Tool call: nas_skip -> %s", redact.ident(video.get("path")))
-        # confirm_cast off: a skip only makes sense mid-trip with the TV already
-        # playing, and the 12 s confirmation poll would destroy its 0.3 s path.
-        result = await nas.stage_and_cast(video, deps.instance_path, confirm_cast=False)
+        # The previous clip may still be playing after a refused cast, so the
+        # requested clip must be confirmed before advancing the playlist.
+        result = await nas.stage_and_cast(video, deps.instance_path)
         if not result["ok"]:
-            return {"ok": False, "error": result["error"]}
+            return {key: result[key] for key in ("ok", "status", "error", "tv_state") if key in result}
         # The next clip is on the TV either way (plan W3).
         tv_session.mark_started("nas", title=result["title"], place=video.get("place"), recast=result.get("url"))
         if not nas.commit_next(token):
