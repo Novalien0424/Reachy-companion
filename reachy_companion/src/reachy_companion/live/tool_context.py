@@ -54,8 +54,8 @@ _DESCRIPTIONS = {
         "playback (replaying starts over). TV video requests use youtube/nas. Do not use for quiet conversation."
     ),
     "set_conversation_mode": (
-        "Stay awake and change mode: one_on_one for natural conversation without a name, group for named replies, "
-        "record for silent notes and named summaries. Tools need direct address. Confirm briefly. "
+        "Stay awake and change mode: one_on_one for conversation and commands without a name, group for named requests, "
+        "record for silent notes and named summaries. Confirm briefly. "
         "Use go_to_sleep to end the visit; no mode change for temporary quiet."
     ),
     "go_to_sleep": (

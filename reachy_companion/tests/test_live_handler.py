@@ -95,21 +95,20 @@ async def test_youtube_miss_cannot_be_released_by_late_or_unrelated_input(monkey
     monkeypatch.setenv("REALTIME_DEFAULT_MODE", "one_on_one")
     deps = ToolDependencies(None, Mock(), camera_enabled=False)
     handler = live.LiveHandler(deps)
-    delegated = {"type": "session.delegation.created"}
 
     async def line(text, start):
         await handler._event(
             {"type": "session.input_transcript.delta", "delta": text, "start_ms": start, "end_ms": start + 200}
         )
-        await handler._event(delegated)
+        handler._claim_action()
 
     await line("瑞奇，查家裡的影片庫", 0)
     deps.youtube_needs_consent = True
-    await line("YouTube", 200)
+    await line("YouTube", 150)
     assert deps.youtube_needs_consent
     await line("瑞奇，我還沒想好", 3000)
     assert deps.youtube_needs_consent
-    await line("瑞奇，好啊", 6000)
+    await line("好啊", 6000)
     assert not deps.youtube_needs_consent
 
 
@@ -140,7 +139,7 @@ async def test_tv_refresh_observes_natural_end(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,tv", [("one_on_one", False), ("group", False), ("record", False), ("group", True)])
 async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, mode, tv):
-    """Solo lets Live choose replies. Room speech never cancels work or authorizes a tool."""
+    """Live decides in Solo. Speech by itself never dispatches a tool."""
     monkeypatch.setenv("REALTIME_DEFAULT_MODE", mode)
     monkeypatch.setenv("LIVE_ALLOW_ACTIONS", "true")
     monkeypatch.setattr(live.music_hooks, "on_user_speech_candidate", Mock())
@@ -166,7 +165,7 @@ async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, 
 
     await utter("我們去吃什麼", 0)
     handler._audio(packet)
-    assert not handler._can_act()
+    assert handler._can_act() is (mode == "one_on_one")
     if mode == "one_on_one" and not tv:
         handler.player.feed.assert_called_once()
         handler.player.feed.reset_mock()
@@ -177,8 +176,8 @@ async def test_live_owns_speech_and_overlap_independently_of_tools(monkeypatch, 
     assert handler._can_act()
     handler.player.speaking = True
     handler._audio(packet)
-    await utter("停一下", 6000)
-    assert not handler._can_act()
+    await utter("請他先停一下", 6000)
+    assert handler._can_act() is (mode == "one_on_one")
     handler._audio(packet)
     assert handler.player.feed.call_count == 2
     handler.player.reset.assert_not_called()
@@ -544,12 +543,12 @@ async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_con
     assert not h._may_speak()
     h.on_local_speech(True)
     h.on_local_speech(False)
-    assert h._may_speak() and not h.guard.claim()
+    assert h._may_speak() and not h.guard.claimed
     h.player.feed.side_effect = lambda _: setattr(h.player, "speaking", True)
     h._audio(b"voice before the first caption")
     h.player.feed.assert_called_once()
     await caption("那現在呢")
-    assert not h._can_act() and not h.guard.claim()
+    assert h._can_act() and h.guard.claim()
     await caption("David, stop talking and come here", 2000)
     h.player.speaking = False
     clock.now += 2.4
@@ -567,7 +566,7 @@ async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_con
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["group", "solo"])
 async def test_uncaptioned_followup_cannot_use_a_previous_answered_name(live_conversation, mode, caplog):
-    """A new voice after a completed answer needs its own name before any work can start."""
+    """A new voice after an answer cannot reuse the previous request."""
     h, clock, caption = live_conversation
     caplog.set_level("INFO")
     await h.set_conversation_mode(mode)
@@ -582,30 +581,30 @@ async def test_uncaptioned_followup_cannot_use_a_previous_answered_name(live_con
     h.player.speaking = False
     h.on_local_speech(True)
     h.on_local_speech(False)
-    assert not h.guard.claim()
+    assert h.guard.claim() is (mode == "solo")
+    assert not h.guard.request
     h.tools.cancel.assert_not_called()
     h.player.reset.assert_not_called()
     assert "caption_turn=1 named=True" in caplog.text
     assert "瑞奇" not in caplog.text and "顏色" not in caplog.text
     await caption("瑞奇，進入睡眠模式", 5500)
-    assert h.guard.claim()
+    assert h.guard.claim() is (mode == "group")  # Solo already claimed the audio.
 
 
 @pytest.mark.asyncio
-async def test_solo_does_not_grant_tools_or_playback_controls(live_conversation, monkeypatch):
-    """Switch to name-only speech during media and keep a fresh name for cancellation."""
+async def test_solo_accepts_tools_and_a_bystander_stop(live_conversation, monkeypatch):
+    """A standalone stop interrupts playback and work regardless of speaker."""
     h, _, caption = live_conversation
     await h.set_conversation_mode("solo")
     await caption("turn off the lights")
-    assert h._may_speak() and not h.guard.claim()
+    assert h._may_speak() and h.guard.claim()
     monkeypatch.setattr(live.tv_session, "active", lambda: True)
-    await caption("stop!", 2500)
-    assert not h._may_speak() and not h._can_act()
-    h.player.reset.assert_not_called()
-    h.tools.cancel.assert_not_called()
-    monkeypatch.setattr(live.tv_session, "active", lambda: False)
-    await caption("Richie, stop!", 5000)
-    assert not h._may_speak()
+    music = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(live, "get_tools", lambda: {"music": music})
+    await caption("STOP!", 2500)
+    assert not h._may_speak() and not h.guard.claim()
+    await h._stop_playback
+    music.assert_awaited_once_with(h.deps, action="stop")
     h.player.reset.assert_called_once()
     h.tools.cancel.assert_called_once()
 

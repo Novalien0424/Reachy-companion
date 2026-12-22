@@ -91,6 +91,11 @@ async def test_live_startup_context_excludes_unused_history(session, monkeypatch
         assert "input" in startup
         assert {"recall", "memory"} <= names and "summarize_conversation" not in names
 
+    if mode is ConversationMode.GROUP:
+        assert "名字在句首、句中或句尾都可以" in instructions
+        assert "不插話、不委派" in instructions
+    assert "同一句開頭" not in str(startup)
+
     print(
         f"Live startup {mode.value}: session={_json_bytes(startup)} bytes, "
         f"voice instructions={_json_bytes(instructions)} bytes, delegated tools={len(tools)} ({_json_bytes(tools)} bytes)"

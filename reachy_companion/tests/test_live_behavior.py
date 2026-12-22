@@ -97,8 +97,9 @@ def test_prompt_keeps_greeting_exception_inside_mode_policy(tmp_path: Path, mode
         assert "讓他知道你在聽" in mode_rules and "還有下文就安靜聽完" in mode_rules
         assert "嗯，我在" not in prompt and "只聽到名字就等" not in prompt
     if mode is ConversationMode.ONE_ON_ONE:
-        assert "不必叫名字" in mode_rules and "跟別人說話" in mode_rules
-        assert "瑞奇開頭" in mode_rules and "把名字和剛才的請求連著說完" in mode_rules
+        assert "使用任何工具都不必叫名字" in mode_rules and "旁人只說 STOP 也算" in mode_rules
+        assert "叫名後" not in prompt and "瑞奇開頭" not in prompt
+        assert "無須再檢查稱呼" in backend_instructions()
         assert "影片庫有哪些只查不播" in prompt and "確認即將入睡才自然道別一句" in prompt
         assert "每個新請求及追問都須直接叫你" not in prompt
         assert "叫名後依新畫面" not in prompt
@@ -109,17 +110,18 @@ def test_prompt_keeps_greeting_exception_inside_mode_policy(tmp_path: Path, mode
 @pytest.mark.parametrize("mode", [ConversationMode.ONE_ON_ONE, ConversationMode.GROUP])
 @pytest.mark.parametrize("name", ["瑞奇，", "Hey Richie, ", "Hello Richie, "])
 @pytest.mark.parametrize("request_text", ["進入睡眠模式", "幫我查一下家裡的影片庫有哪些影片"])
-def test_sleep_and_library_require_a_complete_fresh_address(mode, name, request_text) -> None:
-    """Neither a request alone nor a name supplied afterwards can authorize a tool."""
+def test_sleep_and_library_accept_optional_name_in_solo(mode, name, request_text) -> None:
+    """Solo accepts each fresh request. Group requires the address on that request."""
     gate = LiveActionGuard(mode, clock=Clock())
     gate.input_delta(request_text, 0, 950)
+    assert gate.claim() is (mode is ConversationMode.ONE_ON_ONE)
     assert not gate.claim()
     gate.finish_input()
     gate.input_delta(name, 1800, 2500)
     assert not gate.claim()
     gate.finish_input()
     gate.input_delta(request_text, 5000, 6100)
-    assert not gate.claim()
+    assert gate.claim() is (mode is ConversationMode.ONE_ON_ONE)
     gate.finish_input()
     gate.input_delta(name, 8000, 8550)
     gate.input_delta(request_text, 8600, 9600)
@@ -146,20 +148,21 @@ def test_group_requires_address_and_waits_through_name_pause() -> None:
 
 @pytest.mark.parametrize("mode", [ConversationMode.GROUP, ConversationMode.ONE_ON_ONE])
 @pytest.mark.parametrize("name", ["Reachy", "Richie", "Ritchie", "瑞琪", "里奇", "瑞 奇", "嘿，瑞奇"])
-def test_named_turn_never_grants_the_next_speaker(mode, name):
-    """One address grants one delegation, even when a friend speaks right away."""
+def test_each_turn_has_its_own_permission(mode, name):
+    """A second speaker can make a fresh request directly in Solo only."""
     gate = LiveActionGuard(mode, clock=Clock())
     gate.input_delta(name + "，請畫一隻貓", 0, 800)
     assert gate.claim()
     assert not gate.claim()
     gate.input_delta("再畫一隻狗", 1000, 1800)
-    assert not gate.caller_authorized()
+    assert not gate.named
+    assert gate.claim() is (mode is ConversationMode.ONE_ON_ONE)
     assert not gate.claim()
 
 
-@pytest.mark.parametrize("phrase", ["停", "別播了", "睡覺", "下一段", "小明叫瑞奇停一下", "richies please stop", "我在說瑞奇"])
+@pytest.mark.parametrize("phrase", ["停", "別播了", "睡覺", "下一段", "richies please stop", "unreachy stop", "Richie2 pause"])
 def test_room_speech_cannot_interrupt_or_act(phrase):
-    """Mentioning the name to someone else is not an address."""
+    """Room speech without a complete name cannot authorize Group actions."""
     gate = LiveActionGuard(ConversationMode.GROUP, clock=Clock())
     gate.input_delta(phrase, 0, 800)
     assert not gate.take_stop()
@@ -204,12 +207,12 @@ def test_playback_cannot_extend_action_lease() -> None:
     assert not gate.caller_authorized()
 
 
-def test_solo_backchannel_and_mode_revocation() -> None:
-    """Backchannels alone cannot authorize tools, and switching modes revokes prior grants."""
+def test_solo_short_followup_and_mode_revocation() -> None:
+    """Let Live interpret even short answers. Switching modes revokes prior grants."""
     clock = Clock()
     gate = LiveActionGuard(ConversationMode.ONE_ON_ONE, clock=clock)
-    gate.input_delta("嗯嗯", 0, 1000)
-    assert not gate.caller_authorized()
+    gate.input_delta("右", 0, 1000)
+    assert gate.request == "右" and gate.claim()
     gate.finish_input()
     gate.input_delta("瑞奇，想問另一個問題", 1000, 2000)
     assert gate.caller_authorized()
@@ -218,15 +221,15 @@ def test_solo_backchannel_and_mode_revocation() -> None:
 
 
 @pytest.mark.parametrize("mode", [ConversationMode.ONE_ON_ONE, ConversationMode.GROUP])
-def test_tv_cancels_open_followup_and_requires_address(mode: ConversationMode) -> None:
-    """Enforce the TV address gate in both conversational modes."""
+def test_tv_cancels_old_turn_and_keeps_mode_rules(mode: ConversationMode) -> None:
+    """TV startup revokes stale permission but allows fresh Solo controls."""
     gate = LiveActionGuard(mode, clock=Clock())
     gate.input_delta("瑞奇你好", 0, 1000)
     assert gate.caller_authorized()
     gate.set_tv(True)
     assert not gate.caller_authorized()
-    gate.input_delta("我們去停車場吧", 1000, 2000)
-    assert not gate.caller_authorized()
+    gate.input_delta("先暫停", 1000, 2000)
+    assert gate.claim() is (mode is ConversationMode.ONE_ON_ONE)
     gate.finish_input()
     gate.input_delta("瑞奇，停一下", 2000, 3000)
     assert gate.caller_authorized()
@@ -314,13 +317,13 @@ def test_tv_transition_keeps_confirmation_then_rejects_unaddressed_room_speech()
 def test_consent_to_youtube_needs_a_clear_answer():
     """A backchannel becomes meaningful only when an offer is pending."""
     gate = LiveActionGuard(ConversationMode.ONE_ON_ONE, clock=Clock())
-    gate.input_delta("好", 0, 200)
-    assert not gate.caller_authorized()
+    gate.input_delta("嗯", 0, 200)
+    assert not gate.youtube_consent()
     gate.finish_input()
-    gate.input_delta("瑞奇，好", 2300, 2700, awaiting_youtube=True)
+    gate.input_delta("好", 2300, 2700)
     assert gate.caller_authorized() and gate.youtube_consent()
     gate.finish_input()
-    gate.input_delta("不要找 YouTube", 4000, 5000, awaiting_youtube=True)
+    gate.input_delta("不要找 YouTube", 4000, 5000)
     assert not gate.youtube_consent()
 
 
@@ -346,3 +349,93 @@ def test_named_stop_can_follow_without_silence():
     assert not guard.claim()
     clock.advance(0.51)
     assert guard.take_stop() and not guard.take_stop()
+
+
+@pytest.mark.parametrize("phrase", ["STOP", "停", "停一下", "取消"])
+def test_solo_standalone_stop_works_once_without_name(phrase):
+    """A stop by any speaker is local and cannot dispatch a second action."""
+    clock = Clock()
+    gate = LiveActionGuard(ConversationMode.ONE_ON_ONE, clock=clock)
+    gate.input_delta(phrase, 0, 600)
+    assert not gate.claim() and not gate.take_stop()
+    clock.advance(0.51)
+    assert gate.take_stop() and not gate.take_stop() and not gate.claim()
+
+
+def test_solo_stop_fragment_can_be_part_of_a_different_request():
+    """Allow a later fragment to disambiguate a partial stop."""
+    clock = Clock()
+    gate = LiveActionGuard(ConversationMode.ONE_ON_ONE, clock=clock)
+    gate.input_delta("stop", 0, 600)
+    assert not gate.take_stop()
+    gate.input_delta(" sign 是什麼？", 600, 1200)
+    clock.advance(1)
+    assert not gate.take_stop() and gate.claim()
+
+
+def test_solo_uncaptioned_speech_expires_and_never_crosses_modes():
+    """An early delegation requires recent speech in the current Solo visit."""
+    clock = Clock()
+    guard = LiveActionGuard(ConversationMode.ONE_ON_ONE, clock=clock)
+    assert not guard.claim()
+    guard.speech_started()
+    clock.advance(16)
+    assert not guard.claim()
+    guard.speech_started()
+    guard.set_mode(ConversationMode.GROUP)
+    guard.set_mode(ConversationMode.ONE_ON_ONE)
+    assert not guard.claim()
+    guard.speech_started()
+    assert guard.claim() and not guard.claim()
+    assert not guard.request and not guard.youtube_consent()
+
+
+@pytest.mark.parametrize("mode", [ConversationMode.ONE_ON_ONE, ConversationMode.GROUP])
+@pytest.mark.parametrize(
+    "parts,expected",
+    [
+        (["Can you, Rea", "chy, pause it?"], "Can you pause it?"),
+        (["Pause it, ", "RICHIE!"], "Pause it!"),
+        (["請幫我", "瑞奇", "查一下影片庫"], "請幫我 查一下影片庫"),
+        (["播放下一段，瑞", "奇。"], "播放下一段。"),
+        (["左，瑞奇"], "左"),
+    ],
+)
+def test_name_anywhere_preserves_the_whole_request(mode, parts, expected):
+    """A name at any position qualifies the current request exactly once."""
+    gate = LiveActionGuard(mode, clock=Clock())
+    for index, part in enumerate(parts):
+        gate.input_delta(part, index * 400, (index + 1) * 400)
+    assert gate.named and gate.request == expected
+    assert gate.claim() and not gate.claim()
+
+
+def test_name_at_end_preserves_negation_and_consent():
+    """Keep the words before the address for transcript-based permissions."""
+    gate = LiveActionGuard(ConversationMode.GROUP, clock=Clock())
+    gate.input_delta("不要改找 YouTube，瑞奇。", 0, 1000)
+    assert gate.named and not gate.youtube_consent()
+    gate.finish_input()
+    gate.input_delta("好，瑞奇。", 2000, 2600)
+    assert gate.named and gate.youtube_consent()
+
+
+def test_custom_name_in_the_middle_is_scoped_to_the_request(monkeypatch):
+    """A configured alias works mid-sentence without granting another turn."""
+    monkeypatch.setenv("REALTIME_PARTY_ADDRESS_NAMES", "hello bot")
+    gate = LiveActionGuard(ConversationMode.GROUP, clock=Clock())
+    gate.input_delta("Please, hello bot, look left", 0, 1000)
+    assert gate.request == "Please look left" and gate.claim()
+    gate.input_delta("Now right", 2000, 2600)
+    assert not gate.named and not gate.claim()
+
+
+@pytest.mark.parametrize("mode", [ConversationMode.ONE_ON_ONE, ConversationMode.GROUP])
+def test_stop_with_trailing_name_and_caption_whitespace(mode):
+    """The caption can begin with a blank and split before a trailing name."""
+    gate = LiveActionGuard(mode, clock=Clock())
+    gate.input_delta(" Stop,", 0, 240)
+    gate.input_delta(" Richie!", 240, 620)
+    assert gate.request == "Stop!"
+    assert gate.take_stop() and not gate.take_stop()
+    assert not gate.claim()

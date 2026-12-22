@@ -22,9 +22,12 @@ phrase lists, canned greetings and a second intent router.
   appended on camera and mode changes. Keep Taiwan Mandarin, humor and
   conversational callbacks. Give a fresh, brief welcome once per visit
   when enabled and unmuted outside Record. A reconnect is the same visit.
-- Solo follows the conversational partner and shared video without a name.
-  Group requires direct address. Record listens quietly. Active TV, music
-  or a job can suppress ordinary Solo replies. Speaker cues can be misheard.
+- In Solo, GPT-Live decides when to answer and use tools. Any speaker can
+  issue commands without a name, including during playback. A standalone
+  STOP from anyone cancels locally. Group requires a name anywhere in each
+  request, including STOP. Live judges direct address versus a mention.
+  Keep phrase-based intent rules out of the guard. Record listens quietly. Active TV, music or a job
+  can suppress ordinary Solo replies. Speaker cues can be misheard.
   Check
   [current permissions](../../../docs/live.md) before changing commands.
   A name alone can get an idle acknowledgment. Let a continuing caller finish.

@@ -1,12 +1,28 @@
 {
   "items": [
     {
+      "id": "LIVE-1471-ADDRESS",
+      "behavior": "In Group accept Reachy’s name anywhere in the current request. Let GPT-Live judge direct address, quotation and third-person mentions. Solo requires no name.",
+      "verification": "Compare middle and trailing names, a third-person mention, a nameless request, trailing-name STOP and a subsequent request in both modes.",
+      "state": "dev-verified",
+      "evidence": "The 1.47.1 synthetic GPT-Live trials invoked pause and resume with a middle and final name respectively. A mention caused no tool calls. STOP and silence were inconsistent. See D-062 and docs/live-tests.md.",
+      "next": "Check Mandarin and English pickup, second-speaker STOP and third-person mentions in the room."
+    },
+    {
+      "id": "LIVE-1470-DIRECT",
+      "behavior": "Let GPT-Live decide on all available tools in Solo without a wake word. Accept a standalone STOP from anyone. In Group require a fresh name for commands and stops.",
+      "verification": "Compare the same requests in both modes, including short playback follow-ups, a second speaker saying STOP, early delegation, a late caption and sleep.",
+      "state": "dev-verified",
+      "evidence": "1.47.0 installed on Wireless, 2026-12-22. Mode checks passed on the installed handler. Synthetic GPT-Live speech reached simulated NAS listing and sleep without a name. See D-061 and docs/live-tests.md for misses and limits.",
+      "next": "Verify real microphone pickup, physical playback, bystander STOP and the spoken goodbye in the room."
+    },
+    {
       "id": "LIVE-1461-COMMANDS",
       "behavior": "Ask for a complete named command in Solo. Keep library inquiries separate from playback and let the goodbye finish before sleep.",
       "verification": "Compare a named request, a missed name, a side conversation and a delayed or absent farewell. Check the NAS list, speech, app stop and final pose separately.",
       "state": "dev-verified",
       "evidence": "1.46.1 installed on Wireless. Synthetic voice reached the correct lookup and one simulated sleep. The actual index passed two read-only checks. See docs/live-tests.md and D-060.",
-      "next": "Verify the physical microphone, goodbye and sleep pose on the updated build. Use the status helper with --last-live."
+      "next": "D-061 supersedes the Solo naming rule. Continue physical checks under LIVE-1470-DIRECT."
     },
     {
       "id": "LIVE-1460-SOLO",

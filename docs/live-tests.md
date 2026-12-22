@@ -1,5 +1,73 @@
 # Reachy Mini Live tests
 
+## 22 December 2026, version 1.47.1
+
+On 1.47.0 the Group guard rejected four synthetic requests whose names
+appeared in the middle or at the end. The first 1.47.1 trial used
+GPT-Live with synthetic English audio, a temporary persona and simulated
+tools. “Could you, Richie, please pause the video?” invoked pause.
+“Please resume playback, Richie” invoked resume. A comment about Richie
+and a request with no name both produced silence and no tool calls.
+A trailing-name STOP missed. A leading blank on the first caption could
+prevent the local match. Added a regression case for that split input.
+
+The revised build passed 249 targeted checks. A second synthetic trial
+repeated the mid-sentence pause and trailing-name resume successfully.
+A third-person mention produced speech once but no tool call. Of two
+“Stop, Richie” trials one invoked the simulated stop tool and one produced
+speech without a stop. The isolated trial did not run secondary transcription
+or a physical receiver. Real pickup and interruption timing remain unverified.
+
+Offline checks also cover Mandarin, configured aliases, an English name
+split across captions, false substring matches, negated commands, source
+consent and a new request following an accepted one. Tests used simulated
+controls and did not start a household visit.
+
+## 22 December 2026, version 1.47.0
+
+In a managed 1.46.1 Solo visit, the app rejected four delegations for a
+missing name, including two NAS calls, music and sleep. It accepted five.
+The events do not establish what anyone said. The old guard also rejected
+synthetic name-free requests for listing, skip, sleep and STOP.
+
+On 1.47.0 the offline suite passed 2,578 tests with 31 skips. Ruff, mypy
+and three camera UI tests passed. Simulated Live events through the handler
+and tool bridge covered both modes, early delegation, duplicate events,
+library listing, pause, resume, next, natural cancellation, local STOP and
+the sleep farewell. These checks observed stubbed tool calls and digital audio.
+The final targeted run passed 227 tests including two extra checks for mute,
+speech expiry and mode changes.
+
+The Wireless installation matched the local wheel and Python source.
+An isolated check loaded the installed Solo handler, GPT-Live, persona and
+camera settings. The guard accepted an unnamed library request and STOP
+in Solo, rejected both in Group and accepted named sleep in both modes.
+The dependency check retained the existing MediaPipe warning. The app
+stayed stopped during installation and the SDK remained at 1.13.0.
+
+### Synthetic speech with GPT-Live
+
+The isolated test used the installed code, synthetic microphone audio,
+a generic persona and simulated NAS, music and sleep tools. The managed app,
+physical microphone, camera, speaker, motors and household services were
+unused. An unnamed Mandarin library inquiry reached `nas.list` in Solo.
+The same unnamed inquiry in Group produced no tool call. Two named Group
+attempts missed. The second had neither a recognizable name nor library
+terms in the caption. One Solo sleep request after switching modes produced
+speech without a tool call. A second direct request reached `go_to_sleep`
+and produced goodbye audio.
+
+An English pause request without a name was silent in Group and invoked
+`music.pause` in Solo. Two shorter named English requests invoked pause
+and resume in Group. A longer named English library inquiry did not run.
+A Mandarin pause request lost the first syllable of the name and was
+blocked in Group. After returning to Solo, a standalone English STOP
+reset the simulated speaker once. This test had no real playback device.
+
+Check the room microphone and speakers with an actual second speaker.
+Verify physical playback and the sleep pose separately. Earlier dated
+name requirements below describe those versions only.
+
 ## 21 December 2026, version 1.46.1
 
 The previous managed visit lasted 238 seconds. The log showed 23 local

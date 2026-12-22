@@ -1,3 +1,29 @@
+# Session handoff — 2026-12-22 (1.47.1 installed)
+
+The robot is asleep. Solo needs no wake word. In Group, the name can be
+anywhere in each request. GPT-Live judges intent. D-062 records the rule
+and rollback. The installed package matches the tested build.
+
+The synthetic Group trials used a middle name for pause and a final name for
+resume. Both worked twice. A mention caused no tool use but got one spoken
+response. Trailing-name STOP was inconsistent. See [the evidence](docs/live-tests.md)
+and `LIVE-1471-ADDRESS` for room checks.
+
+# Session handoff — 2026-12-22 (1.47.0 installed)
+
+Companion starts in Solo on the household Wireless robot. D-061 supersedes
+D-060. GPT-Live decides when to use tools without a name, including during
+playback. Anyone can say STOP. In Group require a fresh name for every command
+and stop. Record and camera privacy controls are unchanged.
+
+The owner authorized sleep and installation. Verified the sleep pose and
+disabled motors. Confirmed the wheel, installed source and instance settings
+without starting the managed app. The rollback details are in D-061.
+Synthetic speech reached name-free listing, pause, sleep and STOP in Solo.
+Named Group controls worked when the name was captured. Some opening
+syllables were missed. See [the voice checks](docs/live-tests.md) and `LIVE-1470-DIRECT` for
+remaining in-room tests, including an interruption by a second speaker.
+
 # Session handoff — 2026-12-21 (1.46.1 installed)
 
 Start with the [project guide](AGENTS.md) and the [shared voice checks](.agents/skills/reachy-companion-voice/SKILL.md) for this build. D-059 describes the offline context regression test.

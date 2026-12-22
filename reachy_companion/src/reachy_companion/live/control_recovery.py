@@ -1,4 +1,4 @@
-"""Recover missed, short, addressed transport controls during active work."""
+"""Recover missed, short transport controls during active work."""
 
 from __future__ import annotations
 import os
@@ -26,12 +26,15 @@ _MAX = _BYTES_PER_SECOND * 5
 _ENDPOINT = "wss://api.openai.com/v1/realtime?intent=transcription"
 
 
-def transport_command(line: str) -> tuple[str, str] | None:
+def transport_command(line: str, mode: ConversationMode = ConversationMode.GROUP) -> tuple[str, str] | None:
     """Only accept complete commands. Never grant a conversation turn from this path."""
-    gate = LiveActionGuard(ConversationMode.GROUP)
+    gate = LiveActionGuard(mode)
     gate.input_delta(line, 0, 1)
     if gate.is_stop():
         return "stop", gate.request
+    # Only the explicit stop may bypass Live without a name.
+    if not gate.named:
+        return None
     text = re.sub(r"[。！!. ]+$", "", gate.request.casefold())
     if re.fullmatch(
         r"(?:(?:請|请|先|幫我|帮我)\s*){0,3}(?:暫停|暂停)(?:一下|播放)?|(?:please )?pause(?: playback)?", text
@@ -40,7 +43,8 @@ def transport_command(line: str) -> tuple[str, str] | None:
     if re.fullmatch(r"(?:請|请|幫我|帮我)?(?:繼續|继续)(?:播放|播)?|(?:please )?resume(?: playback)?", text):
         return "resume", text
     if re.fullmatch(
-        r"(?:請|请|幫我|帮我)?(?:播|播放|跳到|換|换)?下一(?:段|部|個|个)(?:影片|視頻|视频)?|(?:please )?next (?:clip|video)", text
+        r"(?:請|请|幫我|帮我)?(?:播|播放|跳到|換|换)?下一(?:段|部|個|个)(?:影片|視頻|视频)?|(?:please )?next (?:clip|video)",
+        text,
     ):
         return "skip", text
     return None
@@ -82,9 +86,14 @@ async def recognize(pcm: bytes) -> str:
 class ControlRecovery:
     """Hold only a short in-memory utterance from the existing robot microphone."""
 
-    def __init__(self, deliver: Callable[[str, str], Awaitable[None]]):
+    def __init__(
+        self,
+        deliver: Callable[[str, str], Awaitable[None]],
+        mode: Callable[[], ConversationMode] = lambda: ConversationMode.GROUP,
+    ):
         """Start empty. The handler supplies activity, privacy and lifecycle checks."""
         self._deliver = deliver
+        self._mode = mode
         self._samples = bytearray()
         self._recording = False
         self._pending: set[asyncio.Task[None]] = set()
@@ -115,9 +124,9 @@ class ControlRecovery:
 
     async def _check(self, data: bytes, sequence: int, cursor: nas.CursorToken | None) -> None:
         try:
-            # Give late primary deltas priority. A named Live turn cancels this task.
+            # Give late primary deltas priority. An accepted Live turn cancels this task.
             await asyncio.sleep(0.55)
-            command = transport_command(await asyncio.wait_for(recognize(data), 6.0))
+            command = transport_command(await asyncio.wait_for(recognize(data), 6.0), self._mode())
             if command and command[0] == "skip" and (cursor is None or nas.peek_next()[1] != cursor):
                 return
             if command and sequence > self._handled:

@@ -5,6 +5,21 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.47.1 installed on Wireless, 2026-12-22.** In Group the name can go
+anywhere in a request. GPT-Live decides whether a mention is a request.
+Solo still needs no name. The full suite passed 2,602 tests with 31 skips.
+See D-062 and [the synthetic trials](docs/live-tests.md).
+
+### 1.47.0, 22 December
+
+**1.47.0 installed on Wireless, 2026-12-22.** Solo starts each visit and lets
+GPT-Live use tools without a name. Anyone can say STOP. Group still requires a
+name each time. D-061 supersedes D-060 for Solo commands. See [the current
+controls](docs/live.md) and [verification](docs/live-tests.md). Synthetic
+speech reached the Solo tools and local STOP. Group still misses some names.
+
+### 1.46.1, 21 December
+
 The [shared voice guide](.agents/skills/reachy-companion-voice/SKILL.md) and
 `tests/test_live_tool_context.py` cover the assembled Live session, including
 delegation and the cost of unused context. See D-059.
@@ -175,7 +190,12 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
 
 ## Next action
 
-Validate `LIVE-1461-COMMANDS` with a real speaker. Check the latest visit with
+Check `LIVE-1471-ADDRESS` with a middle and trailing name in Group, then a
+third-person mention. Include a trailing-name STOP during real playback.
+
+Validate `LIVE-1470-DIRECT` with real speakers. Ask directly for a library list,
+pause, resume and sleep in Solo. During playback have a second speaker say STOP.
+Repeat in Group, first without a name and then with one. Check the latest visit with
 `python3 .agents/skills/reachy-mini-status/scripts/status.py --last-live`.
 
 Use `LIVE-1460-SOLO` to check the actual microphone and speaker in the room.

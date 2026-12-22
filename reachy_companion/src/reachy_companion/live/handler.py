@@ -139,9 +139,12 @@ class LiveHandler(ConversationHandler):
         self._sent_audio = 0
         self._received_audio = 0
         self._last_usage = 0
-        self._delegated_turn = 0
         self._actions_enabled = env_bool("LIVE_ALLOW_ACTIONS", True)
-        self._recovery = ControlRecovery(self._recovered_control) if env_bool("LIVE_CONTROL_RECOVERY", True) else None
+        self._recovery = (
+            ControlRecovery(self._recovered_control, lambda: self.mode)
+            if env_bool("LIVE_CONTROL_RECOVERY", True)
+            else None
+        )
         self._muted = False
 
     def _is_connected(self) -> bool:
@@ -299,7 +302,7 @@ class LiveHandler(ConversationHandler):
         return await wait_for_item(self.output_queue)
 
     def _permit_reply(self) -> None:
-        """Allow the next answer or a verified update to a named request."""
+        """Allow the next answer or a verified update to a request."""
         if self.deps.sleep_requested:
             if self.tools and self.tools.farewell_requested and self._sleep_farewell_started_at is None:
                 self._interrupt()
@@ -366,11 +369,12 @@ class LiveHandler(ConversationHandler):
                         self._greeting_until = 0.0
                         logger.info("Live wake greeting reached playback")
                     elif self._reply_turn == self.guard.turn_number and self._reply_until:
-                        if not already_speaking and not self._first_audio_at and self._last_fragment_at:
+                        if not already_speaking and not self._first_audio_at:
                             self._first_audio_at = now
-                            logger.info(
-                                "Live first audio after latest input ms=%d", (now - self._last_fragment_at) * 1000
-                            )
+                            if self._last_fragment_at:
+                                logger.info(
+                                    "Live first audio after latest input ms=%d", (now - self._last_fragment_at) * 1000
+                                )
                         # A Solo answer can pause between sentences. Group keeps
                         # the tighter continuation boundary of a named reply.
                         self._reply_until = now + (
@@ -393,7 +397,7 @@ class LiveHandler(ConversationHandler):
             self._greeting_pending = False
             self._greeting_until = 0.0
             self._conversation_until = 0.0
-            self.guard.finish_call()
+            self.guard.revoke()
         if muted and self._recovery and self.loop and self.loop.is_running():
             self.loop.call_soon_threadsafe(self._recovery.clear)
 
@@ -425,9 +429,9 @@ class LiveHandler(ConversationHandler):
         try:
             if self._actions_available():
                 result = await get_tools()["music"](self.deps, action="stop")
-                logger.info("Live named playback stop confirmed=%s", bool(result.get("ok")))
+                logger.info("Live playback stop confirmed=%s", bool(result.get("ok")))
         except Exception as exc:
-            logger.warning("Live named playback stop failed (%s)", type(exc).__name__)
+            logger.warning("Live playback stop failed (%s)", type(exc).__name__)
 
     def _check_stop(self) -> None:
         """Handle a direct stop independently of backend availability."""
@@ -460,6 +464,7 @@ class LiveHandler(ConversationHandler):
             logger.info("Live local speech start=%d prior_caption_turn=%d", self._voice_edges, self.guard.turn_number)
             if self._first_audio_at and self._reply_turn == self.guard.turn_number and not self.player.speaking:
                 self.guard.retire_answered_request()
+            self.guard.speech_started()
         if self.mode is ConversationMode.ONE_ON_ONE and (speaking or self._conversation_until):
             # A long question may have no captions. Count from its end too,
             # unless a stop, mute or mode change revoked this opportunity.
@@ -486,7 +491,12 @@ class LiveHandler(ConversationHandler):
             self._sleep_quiesced = True
             self._local_speaking = False
             self._cut_video()
-            if self._reply_turn == self.guard.turn_number and self._first_audio_at and self.player.speaking:
+            if (
+                self.guard.claimed
+                and self._reply_turn == self.guard.turn_number
+                and self._first_audio_at
+                and self.player.speaking
+            ):
                 return
         self.player.reset()
 
@@ -588,7 +598,7 @@ class LiveHandler(ConversationHandler):
             self._emit_transcript(speaker, text, True)
             if self.mode is ConversationMode.RECORD:
                 record_room_transcript(self.deps, speaker, text)
-            elif self.guard.caller_authorized():
+            elif self.guard.leading_name:
                 record_transcript(self.deps, speaker, text)
             if speaker == "user":
                 logger.info(
@@ -596,17 +606,17 @@ class LiveHandler(ConversationHandler):
                     self.mode.value,
                     self._voice_edges,
                     self.guard.turn_number,
-                    self.guard.caller_authorized(),
+                    self.guard.named,
                 )
                 self.guard.finish_input()
-                if not self.player.speaking and not self.guard.caller_authorized():
+                if not self.player.speaking and not self.guard.named:
                     music_hooks.on_turn_without_response(self.deps)
 
     async def _event(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
         if kind in ("session.input_transcript.delta", "session.output_transcript.delta"):
             user = kind == "session.input_transcript.delta"
-            if user and self.deps.sleep_requested:
+            if user and (self.deps.sleep_requested or self._muted):
                 return
             role = "user" if user else "assistant"
             text = event["delta"]
@@ -615,9 +625,7 @@ class LiveHandler(ConversationHandler):
                 self._greeting_until = 0.0
                 prior = self.guard.input_fragments
                 held = self.guard.speech_only
-                advanced = self.guard.input_delta(
-                    text, event["start_ms"], event["end_ms"], awaiting_youtube=self.deps.youtube_needs_consent
-                )
+                advanced = self.guard.input_delta(text, event["start_ms"], event["end_ms"])
                 if self.guard.input_fragments != prior:
                     if self.guard.speech_only and not held:
                         self._calls += 1
@@ -630,11 +638,12 @@ class LiveHandler(ConversationHandler):
                     self._recovery.clear()
                 if self.guard.should_stop_video():
                     await self.set_video_sharing(False)
-                if advanced and not self.guard.is_stop():
-                    if self._reply_turn != self.guard.turn_number and self.guard.caller_authorized():
+                if advanced and self.guard.named and not self.guard.is_stop():
+                    if self._reply_turn != self.guard.turn_number:
                         self._named_requests += 1
                         self._permit_reply()
-                        music_hooks.on_user_speech_candidate(self.deps)
+                        if self.guard.leading_name:
+                            music_hooks.on_user_speech_candidate(self.deps)
                     # A slow speaker can outlive the initial playback deadline. Only
                     # fresh speech of this same named turn may move that deadline.
                     # The guard's independent tool lease is deliberately untouched.
@@ -644,7 +653,7 @@ class LiveHandler(ConversationHandler):
                 if self._reply_turn != self.guard.turn_number:
                     self._reply_until = 0.0
                 self._check_stop()
-                if self.guard.caller_authorized() or self.mode is ConversationMode.RECORD:
+                if self.guard.leading_name or self.mode is ConversationMode.RECORD:
                     self._mark_activity("user_transcription_delta")
             elif not self._may_speak() or self._wait_for_caller():
                 return
@@ -659,15 +668,6 @@ class LiveHandler(ConversationHandler):
                 self._voice_edges,
                 self.guard.turn_number,
             )
-            # A late fragment of the original request cannot release a NAS miss.
-            if (
-                self.deps.youtube_needs_consent
-                and self.guard.turn_number > self._delegated_turn
-                and self.guard.caller_authorized()
-                and self.guard.youtube_consent()
-            ):
-                self.deps.youtube_needs_consent = False
-            self._delegated_turn = self.guard.turn_number
         elif kind == "session.started":
             self._ready = True
             if self._greeting_pending and not self.deps.live_started and not self._muted:
@@ -687,9 +687,20 @@ class LiveHandler(ConversationHandler):
         if self.tools:
             await self.tools.handle(event)
 
+    def _claim_action(self) -> bool:
+        """Only an admitted request can clear recovery or accept a source change."""
+        if not self.guard.claim():
+            return False
+        if self._recovery:
+            self._recovery.clear()
+        if self.deps.youtube_needs_consent and self.guard.youtube_consent():
+            self.deps.youtube_needs_consent = False
+        self._mark_activity("tool_call_received")
+        return True
+
     def _actions_available(self) -> bool:
         """Hard session permissions still apply after a request has been accepted."""
-        return self._is_connected() and self._actions_enabled and not self.deps.sleep_requested
+        return self._is_connected() and self._actions_enabled and not self._muted and not self.deps.sleep_requested
 
     def _can_act(self) -> bool:
         return self._actions_available() and self.guard.caller_authorized()
@@ -719,7 +730,6 @@ class LiveHandler(ConversationHandler):
         self._voice_edges = self._calls = self._named_requests = self._spoken = 0
         self._first_audio_at = self._last_fragment_at = 0.0
         self._reply_turn = -1
-        self._delegated_turn = 0
         self._mic_converter = None
         self._texts.clear()
         self._latest.clear()
@@ -733,7 +743,7 @@ class LiveHandler(ConversationHandler):
             self._actions_available,
             lambda: self.mode,
             self._sharing,
-            claim=self.guard.claim,
+            claim=self._claim_action,
             request=lambda: self.guard.request,
             permit_reply=self._permit_reply,
         )

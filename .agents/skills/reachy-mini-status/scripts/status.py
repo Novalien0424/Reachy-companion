@@ -176,7 +176,7 @@ def summarize_live(rows):
             ("first_audio", rf"Live first audio after latest input ms=(?P<elapsed_ms>{number})"),
             ("action_request", rf"Live action request vad_starts=(?P<vad_starts>{number}) caption_turn=(?P<caption_turn>{number})"),
             ("recovered_control", rf"Live recovered (?P<action>pause|resume|skip|stop) confirmed=(?P<confirmed>{flag})"),
-            ("playback_stop", rf"Live named playback stop confirmed=(?P<confirmed>{flag})"),
+            ("playback_stop", rf"Live (?:named )?playback stop confirmed=(?P<confirmed>{flag})"),
             ("farewell", rf"Live farewell voiced=(?P<voiced>{flag}) drained=(?P<drained>{flag}) wait_ms=(?P<wait_ms>{number})"),
             ("conversation_totals", rf"Live conversation vad_starts=(?P<vad_starts>{number}) caption_turns=(?P<caption_turns>{number}) caption_fragments=(?P<caption_fragments>{number}) name_holds=(?P<name_holds>{number}) named_requests=(?P<named_requests>{number}) speech_starts=(?P<speech_starts>{number})"),
             ("session_end", rf"Live closed final=(?P<final>{flag}) seconds=(?P<seconds>{number}(?:\.[0-9]{{1,18}})?) mic=(?P<mic>{number}) received=(?P<received>{number}) voiced=(?P<voiced>{number}) frames=(?P<frames>{number}) video_packets=(?P<video_packets>{number})"),

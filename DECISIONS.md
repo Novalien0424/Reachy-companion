@@ -3454,3 +3454,19 @@ Use [AGENTS.md](AGENTS.md) and the [shared voice skill](.agents/skills/reachy-co
 The owner kept direct address for all tools, including sleep and read-only family video inquiries. In Solo, let Live explain how to say the name and request together. Maintain D-058 for chat and D-056 for camera controls. Keep the goodbye through microphone shutdown, allow four seconds for the first audio and ten seconds total for speech and drain. The SDK still owns the sleep movement.
 
 Companion 1.46.1 installed on Wireless. Wheel SHA-256 `2c0a22a8cf111955105e8f064e6641ab6785446879469868c65fbcaec8df0cec`. The 1.46.0 rollback wheel and private backups remain in `~/.local/state/reachy-companion/release-1461-0o9x8RR1/`. Instance data, daemon and SDK 1.13.0 stayed unchanged. See the [command audit](docs/live-tests.md). The [status helper](.agents/skills/reachy-mini-status/SKILL.md) returns bounded event evidence without speech content.
+
+## D-061 — GPT-Live decides when to use tools in Solo (2026-12-22)
+
+The owner supersedes D-060's name requirement in Solo. Anyone can issue a command, including a standalone STOP. Treat names as optional in Solo even during playback or a job. Group retains a direct name on every request and stop. Record keeps its existing quiet controls. Stopping camera sharing remains available in every mode.
+
+Live decides whether to delegate. A fresh Solo caption or local speech start can support one delegation. A late caption for that same speech does not grant a second one. Local speech detection alone never starts work or interrupts playback. Keep the existing exact stop shortcut, and let Live interpret other Solo cancellations. Keep operator controls, tool schemas, privacy checks, source consent, duplicate protection and the existing visit transcript filter. See [checks](docs/live-tests.md).
+
+Installed Companion 1.47.0 on Wireless. Wheel SHA-256 `f6271c59d38a5d66784802baa1c27bbdd1ed9c20491e07c6fefc2f2fde595332`. The verified 1.46.1 wheel and private backups are in `~/.local/state/reachy-companion/release-147-5clm2g15/`. The instance, SDK and daemon stayed unchanged.
+
+## D-062 — Accept the name anywhere in a Group request (2026-12-22)
+
+The owner wants GPT-Live to handle ambiguity. In Group the local guard checks for a complete configured name in the current request. It can come first, in the middle or at the end. GPT-Live uses the whole utterance, tone and context to decide whether the speaker wants Reachy to respond or act. A third-person mention alone never dispatches a tool. Preserve the request on both sides of the name for still permission, recall and public-source consent. An exact stop can use the local shortcut. GPT-Live can delegate other clear cancellation requests. A name later in a sentence does not expand visit transcript collection or automatically duck music.
+
+Solo still needs no name. Record keeps its quiet controls. See the [GPT-Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting) and [tests](docs/live-tests.md).
+
+Installed Companion 1.47.1 on Wireless. Wheel SHA-256 `25a4c49e7cdddbccadebc8ae82d7d00a169f1000224e54cb890fa5c82d2942c7`. The verified 1.47.0 wheel and private backups are in `~/.local/state/reachy-companion/release-1471-3evd0kpl/`. The SDK and daemon remain on 1.13.0.

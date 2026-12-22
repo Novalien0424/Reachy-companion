@@ -1,6 +1,6 @@
 # GPT-Live on Reachy Mini
 
-The household Wireless robot runs Companion 1.46.1 with `gpt-live-1.2`. The robot's existing project API key authenticated both Live and delegated Responses calls. The Mac only forwards the settings page. It needs neither an OpenAI key nor permission to use its own camera or microphone.
+The household Wireless robot runs Companion 1.47.1 with `gpt-live-1.2`. The robot's existing project API key authenticated both Live and delegated Responses calls. The Mac only forwards the settings page. It needs neither an OpenAI key nor permission to use its own camera or microphone.
 
 ## Talk and share
 
@@ -8,13 +8,13 @@ The household robot has `LIVE_CONTINUOUS_VIDEO=true`. When Reachy wakes and Live
 
 | Setting | Choose it when | How to talk |
 | --- | --- | --- |
-| **Solo** | Reachy starts here on the household robot. Say 「瑞奇，切到一對一聊天模式」 or use **Switch to solo** to come back. | Ask a question and follow up naturally, including about the current video. Use a name for tools and controls. |
-| **Group** | Several people are talking or the TV is on. Say 「瑞奇，切到多人聊天模式」 or use **Return to group**. | Start each request with “Reachy”, “Richie”, “Ritchie”, 「瑞奇」 or a configured alias. |
+| **Solo** | Reachy starts here on the household robot. Say 「瑞奇，切到一對一聊天模式」 or use **Switch to solo** to come back. | Ask directly, including for tools, playback controls, mode changes or sleep. Anyone can say “STOP.” |
+| **Group** | Several people are talking or the TV is on. Say 「瑞奇，切到多人聊天模式」 or use **Return to group**. | Use “Reachy”, “Richie”, “Ritchie”, 「瑞奇」 or a configured alias anywhere in each request. |
 | **Record** | Everyone has agreed to a room summary. | Reachy listens quietly. Use a name for a summary, mode change or sleep. |
 
 Mode changes last for the current visit, including reconnects. The next fresh wake starts in Solo. The buttons appear on the standalone local settings page while Live is connected.
 
-Say the name and command together. Try 「瑞奇，幫我查一下家裡的 NAS 有哪些影片，只查不播」 and wait for the answer. End the visit with 「瑞奇，進入睡眠模式」. If Solo asks for a name, repeat the full request. An earlier greeting or a name on its own cannot authorize a command.
+In Solo, try 「幫我查一下家裡的 NAS 有哪些影片，只查不播」. Follow up with 「播第一段」 or end the visit with 「進入睡眠模式」. GPT-Live uses context to decide whether a request is for Reachy. Anyone within earshot can issue commands. Choose Group when you want a name required for each request.
 
 1. Wake Reachy or start **Reachy Companion**. Try 「瑞奇，我手上的紙現在是哪一面？」. GPT-Live samples the video and may miss quick changes or small text.
 2. Run `python3 scripts/live_settings.py` on this Mac. Keep the terminal open to see [local settings](http://127.0.0.1:17860) over SSH. The status indicator uses outgoing frame and packet counts. Closing the browser leaves sharing unchanged.
@@ -35,15 +35,15 @@ When Reachy is idle, say “Hey Richie” or “Hello Richie” and pause. Live 
 
 The seven-second first-answer window follows fresh input. Solo also uses local speech edges so a delayed caption need not hold up an answer. Solo allows pauses up to seven seconds during a reply, Group up to 1.8 seconds for a named question. These windows let generated audio reach the speaker without adding a timer before playback. See the [timing and interruption checks](live-tests.md).
 
-During playback or an active job, use a fresh name in both modes. For example, after 「瑞奇，播家裡的影片」, say 「瑞奇，暫停播放」 and 「瑞奇，繼續播放」. To advance a NAS playlist, say 「瑞奇，播下一段」. Clips do not advance automatically.
+In Solo, follow 「播家裡的影片」 with 「暫停」, 「繼續」 or 「下一段」. In Group, include the name each time, even during playback or a job. Clips do not advance automatically.
 
-“Reachy, stop” or 「瑞奇，停一下」 clears queued speech and cancels local work. It also stops active Reachy playback. 「瑞奇，安靜」 is speech-only. A direct request to stop camera sharing can revoke consent even without the name. The operator retains mute, manual controls and shutdown. The robot can acknowledge completion of an earlier accepted job without another name.
+A standalone “STOP” or 「停一下」 in Solo clears queued speech, cancels local work and stops active Reachy playback, even from another speaker. In Group say “Reachy, stop” or 「瑞奇，停一下」. Use 「安靜」 in Solo or 「瑞奇，安靜」 in Group for speech only. A direct request to stop camera sharing can revoke consent even without the name. The operator retains mute, manual controls and shutdown. The robot can acknowledge completion of an earlier accepted job without another name.
 
 Live receives microphone audio while the visit is open, including nearby conversations. The local check limits speech and tool execution. It cannot isolate every speaker, remove overheard context from the model, or force Live to keep generating speech. In record mode room transcripts still feed the requested summary. Mute the microphone or stop the app for privacy.
 
-When a short local speech segment occurs during playback, speech or an active job, a missing name in the primary transcript can trigger a second check. It sends up to five seconds of the same microphone audio, which may include bystanders, to [GPT-Live-Transcribe](https://developers.openai.com/api/docs/models/gpt-live-transcribe) on the same OpenAI project. It costs $0.017 per minute of audio checked and can add several seconds. Only an exact named stop, pause, resume or next NAS clip can act through this path. A skip requires an unchanged playlist position and goes through the normal media queue. This check cannot authorize a new conversation or general tool use. The buffer stays in memory. Set `LIVE_CONTROL_RECOVERY=false` to disable the second check. It requires the local speech detector, the default transcription model and enabled actions. It is off in record mode.
+When a short local speech segment occurs during playback, speech or an active job, a missing or unusable primary caption can trigger a second check. It sends up to five seconds of the same microphone audio, which may include bystanders, to [GPT-Live-Transcribe](https://developers.openai.com/api/docs/models/gpt-live-transcribe) on the same OpenAI project. It costs $0.017 per minute of audio checked and can add several seconds. This path accepts exact named stop, pause, resume or next NAS clip commands. In Solo it also accepts a standalone stop. A skip requires an unchanged playlist position and goes through the normal media queue. This check cannot authorize a new conversation or general tool use. The buffer stays in memory. Set `LIVE_CONTROL_RECOVERY=false` to disable the second check. It requires the local speech detector, the default transcription model and enabled actions. It is off in record mode.
 
-Use a brief pause before the name, especially with TV sound. A missed name fails closed. Repeat the complete named command if nothing happens. Check the receiver before repeating a launch. An operation already submitted to a device or image service may still finish after cancellation.
+In Group, try “Could you, Richie, pause the video?” or 「請暫停播放，瑞奇」. The app checks for the name anywhere in that request. GPT-Live uses tone and context to distinguish a direct request from a remark about Reachy. If the caption misses the name, the request can still be blocked. In Solo, Live can delegate on fresh speech before its caption arrives. A still, memory lookup or agreement to switch video sources still requires transcript evidence. Check the receiver before repeating a launch. An operation already submitted to a device or image service may still finish after cancellation.
 
 ## Sound
 
@@ -65,7 +65,7 @@ Reachy uses the new Google TV Streamer for TV controls and casting. The Home Ass
 
 ## Runtime and rollback
 
-- `REACHY_LIVE_ENABLED=true` selects Live at app startup. `REALTIME_MODEL` controls only the fallback. Set `REACHY_LIVE_ENABLED=false` and restart Companion to return to the prior conversation engine. A full package rollback can use the verified 1.45.0 wheel in the robot’s private `~/.local/state/reachy-companion/release-146-dF3OZmHb/` directory. Preserve newer household files during rollback.
+- `REACHY_LIVE_ENABLED=true` selects Live at app startup. `REALTIME_MODEL` controls only the fallback. Set `REACHY_LIVE_ENABLED=false` and restart Companion to return to the prior conversation engine. A full package rollback can use the verified 1.47.0 wheel in the robot’s private `~/.local/state/reachy-companion/release-1471-3evd0kpl/` directory. Preserve newer household files during rollback.
 - The household uses `REALTIME_DEFAULT_MODE=one_on_one`. Set `REALTIME_DEFAULT_MODE=group` and restart Companion to restore Group at startup. `LIVE_SPEECH_EAGERNESS` defaults to `medium`. `LIVE_IDLE_MINUTES` defaults to five minutes or the existing shorter timeout. Activity can extend a visit. This timer is **not a spending cap**.
 - [Published rates](https://developers.openai.com/api/docs/pricing) are US$0.05/minute for active audio including silence and $0.07/minute total during active video. [WebRTC startup](https://developers.openai.com/api/docs/guides/voice-latency-cost?api=live) normally bills a 15-second minimum credited toward runtime. Delegation, images and other services may add costs.
 - `LIVE_ALLOW_ACTIONS=false` blocks local tool execution during a trial. Normal operation enables validated local tools with mode, transcript and availability checks. The [Responses backend](https://developers.openai.com/api/docs/guides/live-delegation) uses `gpt-6-luna` with low reasoning effort. Live does not expose email sending, Drive writes, face enrollment or arbitrary extra MCP tools. Exact read-back, interruption history and household tool parity still require further evaluation.

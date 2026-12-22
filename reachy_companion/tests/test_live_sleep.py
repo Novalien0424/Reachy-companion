@@ -64,7 +64,7 @@ def visit(monkeypatch):
         handler._actions_available,
         lambda: handler.mode,
         handler._sharing,
-        claim=handler.guard.claim,
+        claim=handler._claim_action,
         request=lambda: handler.guard.request,
         permit_reply=handler._permit_reply,
     )
@@ -74,7 +74,7 @@ def visit(monkeypatch):
 
 
 def _sleep_events():
-    yield {"type": "session.input_transcript.delta", "delta": "瑞奇，進入睡眠模式", "start_ms": 0, "end_ms": 1000}
+    yield {"type": "session.input_transcript.delta", "delta": "進入睡眠模式", "start_ms": 0, "end_ms": 1000}
     yield {"type": "session.delegation.created", "delegation": {"target": "responses", "id": "d", "response_id": "r"}}
     for event in (
         {"type": "response.created", "response": {"id": "r"}},

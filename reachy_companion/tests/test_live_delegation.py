@@ -635,8 +635,8 @@ async def test_idle_unclaimed_delegation_rejects_calls_without_reserving_busy(mo
     await asyncio.gather(*fixture.bridge._tasks)
     assert not fixture.bridge.busy
     assert len(fixture.outputs()) == 1 and "error" in fixture.outputs()[0]
-    assert "未執行" in fixture.outputs()[0]["error"] and "同一句開頭" in fixture.outputs()[0]["error"]
-    assert "admission=no_fresh_name" in caplog.text and "name=head result=blocked" in caplog.text
+    assert "叫瑞奇" not in fixture.outputs()[0]["error"]
+    assert "admission=blocked" in caplog.text and "name=head result=blocked" in caplog.text
     assert fixture.events[-1]["type"] == "response.create"
     fixture.bridge._permit_reply.assert_not_called()
     assert not tool.calls

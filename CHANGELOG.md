@@ -9,6 +9,18 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.47.1] — 2026-12-22 · Flexible name placement
+
+- In Group, say Reachy’s name anywhere in the request. GPT-Live decides whether someone is talking to Reachy or about it.
+- Keep the words before and after the name. Handle “Stop, Richie!” locally, including when captions split the phrase or add spaces. Leave other cancellation wording to GPT-Live.
+- Solo continues to accept requests without a name.
+
+## [1.47.0] — 2026-12-22 · Direct commands in Solo
+
+- Let GPT-Live use tools without a wake word in Solo, including during playback and short follow-ups. Anyone can say “STOP” to interrupt Reachy and stop active playback or work.
+- Keep the name requirement for each Group request and the existing quiet Record controls. Preserve explicit capture and source-switch permissions.
+- Accept a Solo delegation before a late caption and bind both to one turn. Keep an early spoken goodbye through sleep shutdown.
+
 ## [1.46.1] — 2026-12-21 · Spoken commands and sleep
 
 - Keep actions name-protected. In Solo, explain how to repeat a request when the name is missing. Expire unused permission after a completed answer when a new speaker starts.

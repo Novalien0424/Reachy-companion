@@ -17,6 +17,13 @@ from reachy_companion.tools.core_tools import ToolDependencies
         ("瑞奇，继续播放。", "resume"),
         ("瑞奇，停止播放。", "stop"),
         ("Richie, stop!", "stop"),
+        ("Stop, Richie!", "stop"),
+        (" Stop, Richie.", "stop"),
+        (" 暫停，瑞奇。", "pause"),
+        ("暫停播放，瑞奇。", "pause"),
+        ("Please, Reachy, resume.", "resume"),
+        ("Don't stop, Richie!", None),
+        ("She told Reachy to stop.", None),
         ("Hey Reachy, pause.", "pause"),
         ("Ritchie resume", "resume"),
         ("停一下！", None),
@@ -35,6 +42,16 @@ def test_transport_only(line, action):
     """Reject bystanders, negation, questions, new work, and unsupported commands."""
     command = recovery.transport_command(line)
     assert (command[0] if command else None) == action
+
+
+def test_solo_recovery_can_stop_without_a_name():
+    """Leave other name-free controls to Live's own delegation."""
+    solo = recovery.ConversationMode.ONE_ON_ONE
+    assert recovery.transport_command("STOP!", solo) == ("stop", "STOP!")
+    assert recovery.transport_command("停一下", solo) == ("stop", "停一下")
+    assert recovery.transport_command("stop sign", solo) is None
+    assert recovery.transport_command("pause", solo) is None
+    assert recovery.transport_command("STOP!") is None
 
 
 @pytest.mark.asyncio

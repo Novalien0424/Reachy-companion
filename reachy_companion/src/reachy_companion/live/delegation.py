@@ -403,7 +403,9 @@ class LiveDelegation:
             available = self._allowed()
             authorized = available and (self._claim is None or self._claim())
             request = self._request() if self._request else None
-            missing_address = available and not authorized and not request
+            missing_address = (
+                available and not authorized and not request and self._mode() is not ConversationMode.ONE_ON_ONE
+            )
             logger.info(
                 "Live delegation mode=%s admission=%s",
                 self._mode().value,
@@ -411,7 +413,7 @@ class LiveDelegation:
             )
             if self._active is not None:
                 if self._active.authorized:
-                    # Only an accepted named request can replace this response.
+                    # Only an accepted request can replace this response.
                     # A rejection uses the same continuation channel, so sending
                     # its outputs here would interfere with the accepted work.
                     if not authorized:
@@ -419,6 +421,10 @@ class LiveDelegation:
                     self._uncertain_actions.update(self._active.started_actions)
                 else:
                     self._retire_rejection(self._active)
+            # A Solo request can have a spoken lead-in or early goodbye before
+            # the tool result, even when playback suppresses ordinary chat.
+            if authorized and self._mode() is ConversationMode.ONE_ON_ONE and self._permit_reply is not None:
+                self._permit_reply()
             # Let an already submitted operation finish. _current prevents stale replies.
             self._active = _Response(
                 delegation_id,
@@ -509,7 +515,7 @@ class LiveDelegation:
     async def _invoke(self, active: _Response, item: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         name = item.get("name")
         if active.missing_address:
-            return {"error": "未執行。需要在同一句開頭叫瑞奇並說出請求，不能補叫名字或自動重試。"}, None
+            return {"error": "未執行。這次請求沒有聽到名字，請保持安靜，不要自動重試。"}, None
         if not self._can_execute(active):
             return {"error": "Action is no longer permitted in the current turn."}, None
         if not isinstance(name, str) or name not in self._advertised:
@@ -520,10 +526,6 @@ class LiveDelegation:
             except (TypeError, ValueError):
                 control = None
             if control == {"action": "cancel"}:
-                if active.request is not None and not re.search(
-                    r"^(?:請|幫我|先|please\s+)*(?:取消|停止|cancel\b|stop\b)", active.request, re.I
-                ):
-                    return {"error": "Cancellation requires a direct named stop."}, None
                 self.media.cancel()
             elif control != {"action": "status"}:
                 return {"error": "Invalid media task command."}, None
@@ -563,8 +565,6 @@ class LiveDelegation:
             logger.info("Live NAS action=%s", args["action"])
         if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
             return {"status": "already_submitted", "instruction": "Do not retry this skip."}, None
-        if name == "music" and args.get("action") == "stop" and active.request is not None:
-            return {"error": "Only a direct named stop can stop playback. It is handled locally."}, None
         if name in _STILL_TOOLS and not self._take_still_permission(active):
             return {"error": "A fresh explicit caller request is required for a still picture."}, None
         if name == "pollen_robotics_reachy_mini_time_tool__get_time":
@@ -573,7 +573,7 @@ class LiveDelegation:
         if fingerprint in self._uncertain_actions:
             return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
         # A repeated request cannot dispatch twice in a continuation.
-        # A new, separately addressed request gets a fresh delegation.
+        # A new request gets a fresh delegation.
         launch = media_request(name, args.get("action"))
         if not launch:
             active.started_actions.add(fingerprint)

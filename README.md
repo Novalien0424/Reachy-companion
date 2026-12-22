@@ -12,10 +12,10 @@ What it does:
 - It knows who it is talking to, and remembers what they told it last time.
 - It plays music and the family's videos.
 - It controls the home.
-- In Group, start with “Reachy”, “Richie” or 「瑞奇」. In Solo, chat and ask about
-  the shared video without repeating the name. Say “Reachy, stop” to cancel.
+- In Solo, ask directly for anything Reachy can do. Anyone can say “STOP.”
+  In Group, say “Reachy”, “Richie” or 「瑞奇」 anywhere in each request.
 
-> **Version 1.46.1** is installed on the household Wireless robot. Live is
+> **Version 1.47.1** is installed on the household Wireless robot. Live is
 > enabled there. Other installs keep the Realtime backend until configured.
 > The five in-room demos are still pending. See the [Live release notes](docs/live.md)
 > for tested behavior and limits on tools, interruption and face enrollment.
@@ -73,13 +73,13 @@ unavailable. See [Live controls and limits](docs/live.md) for details.
 The household robot wakes in Solo. Use Group when several people are talking.
 The spoken mode change lasts for the visit. In the standalone Live settings,
 **Return to group** and **Switch to solo** do the same thing.
-In either mode, start the same sentence with the name for tools, playback controls, mode changes and cancellation.
+In Solo, GPT-Live decides when to use tools, including during playback. Try 「影片庫裡有什麼？」, 「播第一段」 or 「去睡覺吧」. In Group, include the name each time, even to stop.
 If you call while Reachy is idle and pause, expect a short, spontaneous greeting.
 Speaking over a reply does not automatically clear the speaker or cancel work.
 
 | Mode | Say | What Reachy does |
 |---|---|---|
-| 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Listens for a direct name on each request. |
+| 多人聊天模式 `group` | 「瑞奇，切到多人聊天模式」 | Listens for its name anywhere in each request. |
 | 一對一聊天模式 `one_on_one` | 「瑞奇，切到一對一聊天模式」 | Starts here on the household robot. Follows the conversation and shared video naturally. |
 | 紀錄模式 `record` | 「瑞奇，進入紀錄模式」 | Keeps room notes in memory. Say 「瑞奇，幫我總結」 for a summary. |
 

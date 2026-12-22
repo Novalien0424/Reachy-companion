@@ -41,13 +41,13 @@ and interruption history.
 - **Persona.** The persona is the operator's. It lives in `persona.md` on the
   robot and changes without a rebuild.
 - **Three ways of taking part,** switched by voice:
-  - **多人 (group)** requires direct address for every request,
-    including follow-ups. Nearby conversation must leave ongoing work alone.
-  - **一對一 (one-on-one, household startup mode)** answers conversational turns and shared-video
-    questions without a name. GPT-Live follows the conversational partner,
-    ignores nearby conversations and responds to clear corrections.
-    Tool use and cancellation still require a direct name. A cough, another
-    question or an unaddressed stop must leave accepted jobs running.
+  - **多人 (group)** requires Reachy’s name anywhere in each request,
+    including follow-ups. GPT-Live judges whether the speaker is talking to
+    Reachy or about Reachy. Nearby conversation must leave ongoing work alone.
+  - **一對一 (one-on-one, household startup mode)** lets GPT-Live decide when
+    to answer or use any available tool without a name, including during playback.
+    Anyone in the room can give a command. A standalone “STOP” from a bystander
+    stops speech, work and active playback. Chatter or a cough alone does nothing.
   - **紀錄模式 (record):** Reachy stays silent and keeps notes of everything
     said. 「瑞奇幫我總結」 reads back a summary, and leaving the mode wipes the
     notes.
@@ -139,7 +139,7 @@ and interruption history.
 The POC succeeds when five demonstrations work reliably in front of a person:
 
 1. **Conversation:** a multi-turn Chinese conversation in which the person
-   interrupts Reachy mid-speech with a named stop.
+   interrupts Reachy mid-speech with “STOP” in Solo or “Reachy, stop” in Group.
 2. **Expression:** a fitting physical reaction during conversation.
 3. **Vision:** Reachy correctly describes an object it is shown.
 4. **Web:** a question about today triggers a search the person didn't ask
@@ -171,12 +171,11 @@ capabilities are built and in daily use but not yet formally verified;
 - **Live voice and vision.** The household robot uses `gpt-live-1.2`
   with a fixed `gpt-6-luna` Responses backend for delegated work (D-051).
   The operator can select `gpt-realtime-2.1` for rollback.
-- **Conversation boundaries.** In Group, Companion checks for a direct name
-  before ordinary replies. In Solo, Live decides when to answer. When idle,
-  acknowledge a caller who pauses and listen if they continue. Protect tool
-  use and cancellation with a fresh name in the same request (D-060).
-  In Solo, explain how to repeat a command if the name was missed. A request
-  to stop sharing video can always revoke consent.
+- **Conversation boundaries.** In Group, Companion checks for the name
+  anywhere in the current request, including controls and follow-ups (D-062). In Solo, GPT-Live
+  uses context for conversation and tool use (D-061). Never ask for a wake word
+  in Solo. When idle, acknowledge a caller who pauses and listen if they continue.
+  A request to stop sharing video can always revoke consent.
 
 - **Movement runs without the model.** Tracking, idle motion and arbitration
   run on the official Reachy code. The model triggers expressions; it doesn't
