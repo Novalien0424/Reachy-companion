@@ -44,9 +44,9 @@ class NasVideoQuery(Tool):
         # UNKNOWN nothing is read, staged or cast -- "I cannot tell where I am"
         # is not permission, and it is not absence either.
         verdict = await home_state()
-        if verdict == AWAY:
+        if verdict == AWAY and not settings.is_away():
             return away_from_home()
-        if verdict != HOME:
+        if verdict not in (HOME, AWAY):
             return home_unknown()
 
         index = nas.load_index()

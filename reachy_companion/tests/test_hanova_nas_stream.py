@@ -96,7 +96,7 @@ class _FakeHandle:
 
 def _fake_smbclient(monkeypatch, *, data: bytes = PAYLOAD, stat_raises: bool = False):
     """Install a fake `smbclient` and return what it was asked to do."""
-    recorded: dict[str, Any] = {"sessions": [], "stats": [], "opened": []}
+    recorded: dict[str, Any] = {"sessions": [], "stats": [], "opened": [], "share_access": []}
 
     module = types.ModuleType("smbclient")
 
@@ -109,7 +109,8 @@ def _fake_smbclient(monkeypatch, *, data: bytes = PAYLOAD, stat_raises: bool = F
             raise OSError(f"cannot reach \\\\{SENTINEL_HOST}\\SENTINEL_SHARE_q4")
         return types.SimpleNamespace(st_size=len(data))
 
-    def open_file(remote, mode="rb"):
+    def open_file(remote, mode="rb", share_access=None):
+        recorded["share_access"].append(share_access)
         return _FakeHandle(data, recorded["opened"], remote)
 
     module.register_session = register_session  # type: ignore[attr-defined]
@@ -474,3 +475,11 @@ def test_the_nas_stream_logs_no_path_share_or_host(monkeypatch, caplog, tmp_path
     assert ours, "nothing was logged at all; this sentinel would pass vacuously"
     for token in (SENTINEL_HOST, "SENTINEL_SHARE_q4", "SENTINEL_CAST_DIR_q4", "SENTINEL_TRIP_q4", filename):
         assert token not in ours
+
+
+def test_a_clip_is_opened_for_shared_reading(monkeypatch, tmp_path):
+    """2026-12-24: the SMB default is exclusive, so overlapping range requests were refused."""
+    recorded = _fake_smbclient(monkeypatch)
+    filename = nas_stream.register(CAST_PATH)
+    assert _client(tmp_path).get(_url(filename)).status_code == 200
+    assert recorded["share_access"] == ["r"]

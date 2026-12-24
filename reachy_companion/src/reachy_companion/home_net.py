@@ -10,8 +10,12 @@ positive evidence** (review round 2, finding 3):
 * `AWAY` -- the robot's **own** address is outside every network the operator
   declared in `HANOVA_HOME_NETWORKS`. That is a fact about where this machine is
   attached, it does not depend on Home Assistant answering, and it is the *only*
-  thing that justifies telling the user they are not at home. With no declared
-  network this verdict is **unreachable**, by design.
+  thing that justifies telling the user they are not at home. The default
+  router not being one declared in `HANOVA_HOME_GATEWAYS` is the same kind of
+  fact, and settles two houses that share one address range (D-063). With
+  neither declared this verdict is **unreachable**, by design. With
+  `HANOVA_AWAY_NAS_HOST` set, the TV and NAS tools work from there too
+  (`settings.is_away`, `hanova.local_cast`).
 * `UNKNOWN` -- everything else that is not a clean `HOME`: the TCP connect
   failed (no route, DNS failure, connection refused -- all of which are what an
   HA outage looks like), the answer was 401/403 or 5xx, the HTTP read timed out,
@@ -54,6 +58,7 @@ import ipaddress
 import threading
 import urllib.parse
 from typing import Any, Dict, List
+from pathlib import Path
 from dataclasses import dataclass
 
 import httpx
@@ -113,6 +118,7 @@ def reset_cache() -> None:
     with _LOCK:
         _CACHED_VERDICT = None
         _CACHED_AT = 0.0
+    settings.set_away_address("")
 
 
 def _read_cache(ttl_s: float) -> str | None:
@@ -194,6 +200,27 @@ async def local_address(host: str, timeout_s: float) -> str:
         return ""
 
 
+def gateway_mac() -> str:
+    """Return the default router's hardware address from the kernel's tables, or "".
+
+    Linux only and read-only: no packet is sent. A seam tests monkeypatch.
+    """
+    try:
+        routes = [line.split() for line in Path("/proc/net/route").read_text().splitlines()[1:]]
+        defaults = [r for r in routes if r[1] == "00000000" and r[2] != "00000000"]
+        if not defaults:
+            return ""
+        best = min(defaults, key=lambda r: int(r[6]))
+        address = socket.inet_ntoa(bytes.fromhex(best[2])[::-1])
+        for line in Path("/proc/net/arp").read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[0] == address and fields[5] == best[0] and fields[3] != "00:00:00:00:00:00":
+                return fields[3].lower()
+    except (OSError, ValueError, IndexError):
+        pass
+    return ""
+
+
 async def lan_signal(host: str, port: int, timeout_s: float) -> LanProbe:
     """Open one TCP connection and report reachability plus locality.
 
@@ -242,6 +269,18 @@ async def _probe() -> str:
 
     networks = settings.home_networks()
 
+    # --- step 0: another house's router (D-063) ------------------------------
+    # Two homes can use the same private range, where the address below says
+    # "home" and the Home Assistant address may belong to someone else's
+    # machine. So this comes before anything is sent there, the token included.
+    gateways = settings.home_gateways()
+    if gateways:
+        mac = gateway_mac()
+        if mac and mac not in gateways:
+            logger.info("hanova home probe: the router is not a declared home router; verdict away.")
+            settings.set_away_address(await local_address(host, timeout_s))
+            return AWAY
+
     try:
         signal = await lan_signal(host, port, timeout_s)
     except Exception:  # noqa: BLE001 - a verdict is required on every path
@@ -261,6 +300,7 @@ async def _probe() -> str:
     verdict_from_declaration = _inside_declared_home(own_address, networks)
     if verdict_from_declaration is False:
         logger.info("hanova home probe: this machine is outside every declared home network; verdict away.")
+        settings.set_away_address(own_address)
         return AWAY
 
     # --- step 2: everything else needs Home Assistant to actually answer ----
@@ -295,6 +335,7 @@ async def _probe() -> str:
         return UNKNOWN
 
     if response.status_code == 200:
+        settings.set_away_address("")
         return HOME
     logger.info("hanova home probe: Home Assistant answered %d; verdict unknown.", response.status_code)
     return UNKNOWN

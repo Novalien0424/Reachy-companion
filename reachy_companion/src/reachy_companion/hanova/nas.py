@@ -37,6 +37,7 @@ from urllib.parse import quote
 
 import httpx
 
+from reachy_companion import home_net
 from reachy_companion.hanova import redact, settings, media_store
 from reachy_companion.hanova.confirm import GATE
 from reachy_companion.hanova.ha_client import ha_run_script, tv_not_responding, confirm_cast_started
@@ -269,7 +270,7 @@ def refresh_index_from_nas() -> str:
                            _MIRROR_MAX_BYTES // (1024 * 1024))
             return "refused"
         buffer = io.BytesIO()
-        with smbclient.open_file(remote, mode="rb") as source:
+        with smbclient.open_file(remote, mode="rb", share_access="r") as source:
             _copy_within_budget(source, buffer, _MIRROR_READ_BUDGET_S)
         raw = buffer.getvalue()
     except Exception as exc:  # noqa: BLE001 - smbprotocol raises a wide family
@@ -311,11 +312,18 @@ def refresh_index_from_nas() -> str:
     return "updated"
 
 
+def _locate_and_refresh() -> None:
+    """Find out where Reachy is first: away from home the NAS has another address (D-063)."""
+    if settings.away_nas_host():
+        asyncio.run(home_net.home_state())
+    refresh_index_from_nas()
+
+
 def start_index_refresh() -> threading.Thread | None:
     """Run `refresh_index_from_nas` on a daemon thread; startup never waits on it."""
     if not settings.nas_index_refresh_enabled():
         return None
-    thread = threading.Thread(target=refresh_index_from_nas, name="nas-index-refresh", daemon=True)
+    thread = threading.Thread(target=_locate_and_refresh, name="nas-index-refresh", daemon=True)
     thread.start()
     return thread
 
@@ -790,7 +798,7 @@ def fetch_cast_file(cast_path: str, destination: Path) -> None:
                 password=password,
                 connection_timeout=_SMB_CONNECT_TIMEOUT_S,
             )
-            with smbclient.open_file(remote, mode="rb") as source:
+            with smbclient.open_file(remote, mode="rb", share_access="r") as source:
                 with open(partial, "wb") as target:
                     _copy_within_budget(source, target, _SMB_COPY_BUDGET_S)
                     target.flush()
@@ -888,7 +896,8 @@ async def _cast_prepared_url(url: str | None, title: str, *, confirm_cast: bool 
     cast = await ha_run_script(settings.ha_script_video_url(), fields)
     if not cast["ok"]:
         logger.info("NAS cast failed: %s", redact.error(cast.get("error") or ""))
-        return {"ok": False, "url": url, "title": title, "error": "the TV did not accept the video"}
+        error = cast.get("tv_error") or "the TV did not accept the video"
+        return {"ok": False, "url": url, "title": title, "error": error}
     if confirm_cast:
         # 2026-08-24: dispatch is not display (operator saw "success" on a dark
         # TV). Verify the requested clip, including skips when the receiver may

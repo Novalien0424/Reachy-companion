@@ -9,6 +9,13 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.48.0] — 2026-12-24 · Family videos away from home
+
+- On another network, find and play NAS videos through Tailscale on a Chromecast that shares Reachy's Wi-Fi. Pause, resume, stop, skip, YouTube and pictures use the same TV. Set `HANOVA_AWAY_NAS_HOST` to turn it on.
+- Ask which TV when several are nearby. Never send a family video to one picked by chance.
+- Recognize another house that uses the same address range by its router (`HANOVA_HOME_GATEWAYS`).
+- Let a TV overlap its requests for one clip. The NAS file was opened exclusively and the second request was refused.
+
 ## [1.47.1] — 2026-12-22 · Flexible name placement
 
 - In Group, say Reachy’s name anywhere in the request. GPT-Live decides whether someone is talking to Reachy or about it.

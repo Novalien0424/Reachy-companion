@@ -59,7 +59,7 @@ def _fake_share(monkeypatch: pytest.MonkeyPatch, payload: bytes | None, seen: di
             return SimpleNamespace(st_size=len(payload or b""))
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return io.BytesIO(payload or b"")
 
     monkeypatch.setitem(sys.modules, "smbclient", _Client)

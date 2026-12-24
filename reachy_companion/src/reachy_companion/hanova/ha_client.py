@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import httpx
 
-from reachy_companion.hanova import redact, settings
+from reachy_companion.hanova import redact, settings, local_cast
 
 
 logger = logging.getLogger(__name__)
@@ -105,16 +105,26 @@ async def ha_call_service(
     timeout_s: float = 30.0,
 ) -> Dict[str, Any]:
     """Call `<domain>.<service>` with *data* as the service payload."""
+    if data.get("entity_id") == settings.AWAY_CAST_ENTITY:
+        return await local_cast.call_service(service, data, timeout_s)
     return await _request("POST", f"/api/services/{_segment(domain)}/{_segment(service)}", data, timeout_s)
 
 
 async def ha_run_script(script_name: str, data: Dict[str, Any], timeout_s: float = 60.0) -> Dict[str, Any]:
-    """Run the Home Assistant script `script.<script_name>` with *data* as its fields."""
+    """Run the Home Assistant script `script.<script_name>` with *data* as its fields.
+
+    Aimed at the TV next to Reachy away from home, the same fields are cast
+    directly instead (D-063); so are the two calls beside this one.
+    """
+    if data.get("entity_id") == settings.AWAY_CAST_ENTITY:
+        return await local_cast.run_script(data, timeout_s)
     return await _request("POST", f"/api/services/script/{_segment(script_name)}", data, timeout_s)
 
 
 async def ha_get_state(entity_id: str, timeout_s: float = 15.0) -> Dict[str, Any]:
     """Read one entity's current state object."""
+    if entity_id == settings.AWAY_CAST_ENTITY:
+        return await local_cast.get_state(timeout_s)
     return await _request("GET", f"/api/states/{_segment(entity_id)}", None, timeout_s)
 
 

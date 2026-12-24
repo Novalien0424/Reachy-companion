@@ -23,6 +23,7 @@ import os
 import math
 import logging
 import ipaddress
+import urllib.parse
 from typing import Any, Dict, List, Tuple
 from pathlib import Path
 
@@ -98,6 +99,46 @@ def env_path(name: str, default: Path | None = None) -> Path | None:
         return default
 
 
+# --- away from home (D-063) -------------------------------------------------
+# The entity id that means "the Chromecast next to Reachy, cast to directly".
+AWAY_CAST_ENTITY = "local_cast.away_tv"
+_away_address = ""
+
+
+def away_nas_host() -> str:
+    """Return the NAS's tailnet address, the switch for away mode; "" keeps it off."""
+    return env_str("HANOVA_AWAY_NAS_HOST")
+
+
+def away_cast() -> str:
+    """Return the name (or part of it) of the TV to use away from home; "" means the only one found."""
+    return env_str("HANOVA_AWAY_CAST")
+
+
+def home_gateways() -> List[str]:
+    """Return the home routers' MAC addresses, lower case.
+
+    An address range cannot tell two houses that both use the same private
+    range apart; the router's hardware address can.
+    """
+    return [item.strip().lower() for item in env_str("HANOVA_HOME_GATEWAYS").split(",") if item.strip()]
+
+
+def set_away_address(address: str) -> None:
+    """Record this robot's address on a network that is not home; "" means it is home.
+
+    Written by `home_net` with each HOME or AWAY verdict. UNKNOWN leaves it
+    alone, so one failed probe does not cut off a clip that is playing.
+    """
+    global _away_address
+    _away_address = address
+
+
+def is_away() -> bool:
+    """Return whether Reachy is on another network and set up to work from there."""
+    return bool(_away_address and away_nas_host())
+
+
 # --- Home Assistant (existing keys, reused per manifest section D) ---------
 def ha_url() -> str:
     """Return the base LAN URL of Home Assistant, without a trailing slash."""
@@ -115,9 +156,10 @@ def cast_entity() -> str:
 
     Not a prerequisite for anything: the cast scripts have their own target. When
     it is set it is passed through as `entity_id` so one robot can drive a
-    specific TV in a house with several (review finding 10).
+    specific TV in a house with several (review finding 10). Away from home it
+    is `AWAY_CAST_ENTITY`, which `ha_client` casts to directly (D-063).
     """
-    return env_str("HANOVA_CAST_ENTITY")
+    return AWAY_CAST_ENTITY if is_away() else env_str("HANOVA_CAST_ENTITY")
 
 
 def cast_confirm_timeout_s() -> float:
@@ -148,8 +190,19 @@ def ha_script_video_url() -> str:
 
 # --- media cache and serving (R6) ------------------------------------------
 def media_http_base() -> str:
-    """LAN base URL the TV dereferences, without a trailing slash."""
-    return env_str("HANOVA_MEDIA_HTTP_BASE").rstrip("/")
+    """LAN base URL the TV dereferences, without a trailing slash.
+
+    Away from home the robot has another address, so the base is rebuilt from
+    the one `home_net` saw; only the port comes from the configured value.
+    """
+    base = env_str("HANOVA_MEDIA_HTTP_BASE").rstrip("/")
+    if base and is_away():
+        try:
+            port = urllib.parse.urlsplit(base).port
+        except ValueError:
+            port = None
+        return f"http://{_away_address}:{port or 7860}"
+    return base
 
 
 def media_dir_override() -> Path | None:
@@ -212,7 +265,7 @@ def smtp_from_name() -> str:
 # --- NAS -------------------------------------------------------------------
 def nas_host() -> str:
     """NAS host or IP for SMB access."""
-    return env_str("HANOVA_NAS_HOST")
+    return away_nas_host() if is_away() else env_str("HANOVA_NAS_HOST")
 
 
 def nas_user() -> str:
@@ -252,8 +305,11 @@ def nas_http_base() -> str:
     from the NAS itself and the clip outlives Reachy going to sleep (the app's
     own server stops with the app, and the clip died ~30 s later). Unset, a
     clip is served by the robot exactly as before; set, the robot route is
-    still the fallback when the NAS does not answer.
+    still the fallback when the NAS does not answer. Always "" away from home:
+    the TV there cannot reach the house, so Reachy relays the clip (D-063).
     """
+    if is_away():
+        return ""
     return env_str("HANOVA_NAS_HTTP_BASE").rstrip("/")
 
 

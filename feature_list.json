@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "AWAY-1480-CAST",
+      "behavior": "On another network, find and play NAS videos on a Chromecast that shares Reachy's Wi-Fi. Pause, resume, stop and skip there. At home nothing changes.",
+      "verification": "On the phone hotspot with one Chromecast, list, play, pause, resume, skip and stop a clip. Repeat at the second site, which uses the home address range. Then play a clip at home.",
+      "state": "dev-verified",
+      "evidence": "Unit tests in tests/test_away_mode.py. Discovery, connection and a state read worked from the robot against the home TV without Home Assistant, 2026-12-24. 1.48.0 is installed. On the robot the real probe read home and a simulated other router read away. Ranges of two clips read correctly over the LAN and over Tailscale. No clip has been cast this way yet. See D-063.",
+      "next": "Play a clip at home and on the phone hotspot."
+    },
+    {
       "id": "LIVE-1471-ADDRESS",
       "behavior": "In Group accept Reachy’s name anywhere in the current request. Let GPT-Live judge direct address, quotation and third-person mentions. Solo requires no name.",
       "verification": "Compare middle and trailing names, a third-person mention, a nameless request, trailing-name STOP and a subsequent request in both modes.",

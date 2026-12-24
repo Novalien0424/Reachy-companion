@@ -336,7 +336,7 @@ def test_the_copy_is_staged_privately_and_renamed(monkeypatch, tmp_path):
             seen["host"] = host
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             seen["remote"] = path
             # Prove the served file does not exist yet while the copy runs.
             seen["destination_exists_midway"] = (tmp_path / "out.mp4").exists()
@@ -374,7 +374,7 @@ def test_the_smb_connect_is_bounded(monkeypatch, tmp_path):
             seen["connection_timeout"] = connection_timeout
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return _FakeSmbFile()
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _FakeSmbClient)
@@ -414,7 +414,7 @@ def test_a_stalled_nas_copy_is_abandoned_rather_than_blocking_forever(monkeypatc
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return _NeverEndingSmbFile()
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _StallingSmbClient)
@@ -450,7 +450,7 @@ def test_a_stalled_copy_releases_the_single_flight_lock(monkeypatch, tmp_path):
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return _NeverEndingSmbFile()
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _StallingSmbClient)
@@ -479,7 +479,7 @@ def test_a_stalled_copy_releases_the_single_flight_lock(monkeypatch, tmp_path):
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return _WorkingSmbFile()
 
     monkeypatch.setattr(nas, "_SMB_COPY_BUDGET_S", 30.0)
@@ -529,7 +529,7 @@ async def test_a_hung_smb_open_fails_the_tool_call_instead_of_wedging_it(monkeyp
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             release.wait(timeout=10)  # the create/tree-connect answer never comes
             return _WorkingSmbFile()
 
@@ -570,7 +570,7 @@ async def test_a_fenced_fetch_does_not_block_a_different_clip(monkeypatch, tmp_p
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             if "clip01" in path:
                 release.wait(timeout=10)
             return _WorkingSmbFile()
@@ -600,7 +600,7 @@ def test_a_failed_copy_leaves_nothing_behind(monkeypatch, tmp_path):
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             raise OSError("connection refused")
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _Boom)
@@ -621,7 +621,7 @@ def test_the_smb_error_text_never_reaches_the_caller(monkeypatch, tmp_path):
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             raise OSError(f"cannot open {sentinel}")
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _Boom)
@@ -1371,7 +1371,7 @@ async def test_two_real_concurrent_fetches_release_together_do_not_corrupt_each_
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             opens["n"] += 1
             try:
                 # Both copies start together if the staging layer lets them. The
@@ -1483,7 +1483,7 @@ def test_a_clip_found_already_staged_under_the_lock_is_touched(monkeypatch, tmp_
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             opens["n"] += 1
             return _WorkingSmbFile()
 
@@ -1515,7 +1515,7 @@ def test_a_retry_of_a_wedged_clip_times_out_instead_of_parking_a_thread(monkeypa
             return None
 
         @staticmethod
-        def open_file(path, mode="rb"):
+        def open_file(path, mode="rb", share_access=None):
             return _WorkingSmbFile()
 
     monkeypatch.setitem(__import__("sys").modules, "smbclient", _UnusedSmbClient)

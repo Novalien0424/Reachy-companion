@@ -168,9 +168,11 @@ def _iter_span(remote: str, start: int, length: int) -> Iterator[bytes]:
     """
     import smbclient
 
+    # `share_access="r"`: the default opens the file exclusively, so a TV that
+    # overlaps two range requests had the second refused with a sharing violation.
     remaining = length
     try:
-        with smbclient.open_file(remote, mode="rb") as handle:
+        with smbclient.open_file(remote, mode="rb", share_access="r") as handle:
             if start:
                 handle.seek(start)
             while remaining > 0:

@@ -172,16 +172,17 @@ def test_house_bound_tools_branch_all_three_home_verdicts():
 
     Round 1 only tested `AWAY`, so `UNKNOWN` fell straight through and the tool
     did the work anyway -- a VPN, a 401, a 5xx or a timeout could all still fire
-    a real house action. The exact `if verdict != HOME:` line is asserted here so
-    a future tool cannot quietly go back to a two-way branch.
+    a real house action. The exact lines are asserted here so a future tool
+    cannot quietly go back to a two-way branch. Since D-063 AWAY goes on when
+    away mode is set up (`settings.is_away`); UNKNOWN still never does.
     """
     for name in sorted(HOUSE_BOUND_TOOLS):
         source = (SRC_ROOT / "tools" / f"{name}.py").read_text(encoding="utf-8")
         assert "home_state" in source, name
         assert "verdict = await home_state()" in source, name
-        assert "if verdict == AWAY:" in source, name
+        assert "if verdict == AWAY and not settings.is_away():" in source, name
         assert "return away_from_home()" in source, name
-        assert "if verdict != HOME:" in source, f"{name} does not branch on UNKNOWN"
+        assert "if verdict not in (HOME, AWAY):" in source, f"{name} does not branch on UNKNOWN"
         assert "return home_unknown()" in source, name
         # `away_from_home` is only ever returned for AWAY, so no tool may branch
         # on a bare boolean here -- and `is_home` no longer exists at all.

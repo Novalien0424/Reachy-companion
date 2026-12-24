@@ -5,6 +5,13 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.48.0 installed on Wireless, 2026-12-24.** Away mode plays NAS videos on a
+Chromecast beside Reachy, through Tailscale and without Home Assistant. The
+exclusive SMB open is fixed. The full suite passed 2,365 tests with 31 skips.
+The robot is on the tailnet with a direct path to the NAS, and both away
+settings are in place. Ranges of two clips read correctly over the LAN and over
+Tailscale. The NAS route served 40 of 40 sampled clips. The disk went from 93% to 64% full. See D-063 and `AWAY-1480-CAST`.
+
 **1.47.1 installed on Wireless, 2026-12-22.** In Group the name can go
 anywhere in a request. GPT-Live decides whether a mention is a request.
 Solo still needs no name. The full suite passed 2,602 tests with 31 skips.
@@ -189,6 +196,9 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Finish `AWAY-1480-CAST` with a clip at home and one on the phone hotspot. If
+home clips end when Reachy sleeps, check `HANOVA_NAS_HTTP_BASE` answers first.
 
 Check `LIVE-1471-ADDRESS` with a middle and trailing name in Group, then a
 third-person mention. Include a trailing-name STOP during real playback.

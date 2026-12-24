@@ -53,9 +53,9 @@ class PlayVideo(Tool):
         # nothing is cast, and the answer is its own status rather than a lie in
         # either direction.
         verdict = await home_state()
-        if verdict == AWAY:
+        if verdict == AWAY and not settings.is_away():
             return away_from_home()
-        if verdict != HOME:
+        if verdict not in (HOME, AWAY):
             # Round 2, finding 3: UNKNOWN is not permission. Nothing is
             # resolved, downloaded, generated, staged or cast on this path.
             return home_unknown()
@@ -101,7 +101,7 @@ class PlayVideo(Tool):
         cast = await ha_run_script(settings.ha_script_youtube(), fields)
         if not cast["ok"]:
             logger.info("play_video cast failed: %s", redact.text(cast.get("error") or ""))
-            return {"ok": False, "error": "Home Assistant could not start the video on the TV"}
+            return {"ok": False, "error": cast.get("tv_error") or "Home Assistant could not start the video on the TV"}
         # D-018 / finding 16: this supersedes whatever trip was on the TV, so the
         # nas_skip playlist must not silently continue afterwards.
         nas.clear_session()

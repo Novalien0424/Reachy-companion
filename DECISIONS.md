@@ -3470,3 +3470,20 @@ The owner wants GPT-Live to handle ambiguity. In Group the local guard checks fo
 Solo still needs no name. Record keeps its quiet controls. See the [GPT-Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting) and [tests](docs/live-tests.md).
 
 Installed Companion 1.47.1 on Wireless. Wheel SHA-256 `25a4c49e7cdddbccadebc8ae82d7d00a169f1000224e54cb890fa5c82d2942c7`. The verified 1.47.0 wheel and private backups are in `~/.local/state/reachy-companion/release-1471-3evd0kpl/`. The SDK and daemon remain on 1.13.0.
+
+## D-063 — Away mode: the NAS through Tailscale, the TV cast to directly (2026-12-24)
+
+The owner wants the family videos to play on a Chromecast wherever Reachy is, for example on a phone hotspot. The robot joins the tailnet and relays. It reads the clip from the NAS over Tailscale and serves it to a Chromecast on the same Wi-Fi through the existing range stream.
+
+- **Route.** `hanova/local_cast.py` (PyChromecast, a new approved dependency) answers the three calls `ha_client` makes about a TV, in Home Assistant's reply shapes, for one reserved entity id. Confirmation, stop, pause, resume and the kept place are shared by both routes.
+- **Switch.** `HANOVA_AWAY_NAS_HOST`. Unset, AWAY refuses as before. UNKNOWN never does house work.
+- **Where am I.** A second site uses the same private range as home, so an address cannot settle it. `HANOVA_HOME_GATEWAYS` declares the home router's MAC. A different router means away, decided before the Home Assistant token is sent anywhere.
+- **Which TV.** The named one, else the only one with a screen. Several and no name casts nothing and asks. A family video must not reach a stranger's TV by chance.
+- **Tailscale on the robot.** 1.106.6 from the official Debian package, with no subnet routes, no DNS changes, no Tailscale SSH and shields up. Subnet routes were rejected because the two sites overlap. Funnel was rejected because it is public and bandwidth-limited.
+- **Exclusive SMB opens, fixed.** `smbclient.open_file` opens exclusively by default. Against the real NAS 13 of 16 overlapping reads of one clip failed with a sharing violation. With `share_access="r"` 16 of 16 worked. All three opens now share.
+
+Limits. Most phone clips are HEVC, which Google does not list for Chromecast 1st to 3rd gen. A clip needs about 2 to 24 Mbps, and a relayed tailnet path measured 7. On shared Wi-Fi the robot's own ports are reachable by others there.
+
+Installed Companion 1.48.0 on Wireless. Wheel SHA-256 `a9222017f9da6e2c07e881f8f69a1022870a074f9de149e668bbc1c5ad72720d`. The 1.47.1 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1480/`. Release backups now leave out `hanova_media`. Five copies of that cache had filled 2.7 GB of the robot's disk.
+
+Rollback. Reinstall the 1.47.1 wheel, or only unset `HANOVA_AWAY_NAS_HOST` and `HANOVA_HOME_GATEWAYS`. Remove Tailscale with `sudo apt remove tailscale` on the robot.

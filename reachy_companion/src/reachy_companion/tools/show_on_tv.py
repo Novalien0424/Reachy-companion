@@ -27,6 +27,7 @@ from reachy_companion.tools.core_tools import Tool, ToolDependencies
 logger = logging.getLogger(__name__)
 
 _IMAGE_CAST_TIMEOUT_S = 60.0
+_AWAY_TV_TIMEOUT_S = 25.0
 _IMAGE_POLL_S = 0.5
 
 
@@ -85,9 +86,9 @@ class ShowOnTv(Tool):
         # the round-1 shape generated a real (billed) image and wrote it to disk
         # before discovering it could not cast it.
         verdict = await home_state()
-        if verdict == AWAY:
+        if verdict == AWAY and not settings.is_away():
             return away_from_home()
-        if verdict != HOME:
+        if verdict not in (HOME, AWAY):
             # Round 2, finding 3: UNKNOWN is not permission. Nothing is
             # resolved, downloaded, generated, staged or cast on this path.
             return home_unknown()
@@ -97,6 +98,11 @@ class ShowOnTv(Tool):
             return {"ok": False, "error": "request is required"}
 
         logger.info("Tool call: show_on_tv request=%s", redact.text(request))
+        if settings.is_away():
+            # The picture is billed, so make sure there is a TV to show it on first (D-063).
+            tv = await ha_get_state(settings.cast_entity(), timeout_s=_AWAY_TV_TIMEOUT_S)
+            if not tv.get("ok"):
+                return {"ok": False, "error": tv.get("tv_error") or "The TV could not be reached, so no picture was made."}
         try:
             images_dir = media_store.media_dir("images", deps.instance_path)
         except OSError as exc:

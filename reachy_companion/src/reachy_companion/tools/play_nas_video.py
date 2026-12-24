@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from reachy_companion.hanova import nas, redact, settings, tv_session
+from reachy_companion.hanova import nas, redact, settings, local_cast, tv_session
 from reachy_companion.home_net import AWAY, HOME, home_state, home_unknown, away_from_home
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
@@ -36,6 +36,7 @@ class PlayNasVideo(Tool):
             "year": {"type": "integer", "description": "Year."},
             "place": {"type": "string", "description": "Place or trip, in English."},
             "keyword": {"type": "string", "description": "Any English word to match."},
+            "screen": {"type": "string", "description": "A screen's name, only when a result asked which one."},
         },
         "required": [],
     }
@@ -49,9 +50,9 @@ class PlayNasVideo(Tool):
         # UNKNOWN nothing is read, staged or cast -- "I cannot tell where I am"
         # is not permission, and it is not absence either.
         verdict = await home_state()
-        if verdict == AWAY:
+        if verdict == AWAY and not settings.is_away():
             return away_from_home()
-        if verdict != HOME:
+        if verdict not in (HOME, AWAY):
             return home_unknown()
 
         index = nas.load_index()
@@ -104,6 +105,8 @@ class PlayNasVideo(Tool):
         video = ready[0]
 
         logger.info("Tool call: play_nas_video %s", redact.ident(video.get("path")))
+        if settings.is_away():
+            local_cast.choose(str(kwargs.get("screen") or ""))
         result = await nas.stage_and_cast(video, deps.instance_path)
         if not result["ok"]:
             # Finding 16: a failed play leaves whatever was on the TV alone, and
@@ -135,4 +138,6 @@ class PlayNasVideo(Tool):
             # while the answer was nowhere in its context.
             "place": video.get("place"),
             "clips_left": nas.remaining(),
+            # Away from home this is not the living-room TV, so name it (D-063).
+            **({"screen": local_cast.device_name()} if settings.is_away() else {}),
         }

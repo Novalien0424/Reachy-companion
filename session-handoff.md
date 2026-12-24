@@ -1,3 +1,12 @@
+# Session handoff — 2026-12-24 (1.48.0 installed)
+
+Away mode is installed and configured. D-063 has the design, limits and
+rollback. The robot is on the tailnet with incoming connections, subnet routes
+and DNS changes off. The app was not started.
+
+Clip ranges read correctly over the LAN and over Tailscale. Nothing has been
+cast with 1.48.0 yet. Next, cast a clip at home and one on the phone hotspot.
+
 # Session handoff — 2026-12-22 (1.47.1 installed)
 
 The robot is asleep. Solo needs no wake word. In Group, the name can be
