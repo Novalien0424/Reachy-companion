@@ -483,3 +483,34 @@ def test_a_clip_is_opened_for_shared_reading(monkeypatch, tmp_path):
     filename = nas_stream.register(CAST_PATH)
     assert _client(tmp_path).get(_url(filename)).status_code == 200
     assert recorded["share_access"] == ["r"]
+
+
+@pytest.mark.parametrize(
+    ("share", "expected"),
+    [("/", ("cast", "trip\\clip.mp4")), ("media", ("media", "cast\\trip\\clip.mp4"))],
+)
+def test_a_slash_share_makes_the_first_folder_the_share(
+    monkeypatch: pytest.MonkeyPatch, share: str, expected: tuple[str, str]
+) -> None:
+    """The real smbclient resolves the path, so a library change shows up here."""
+    from smbclient import _pool
+
+    trees: list[str] = []
+
+    class _Session:
+        tree_connect_table: dict[int, Any] = {}
+
+    class _Tree:
+        is_dfs_share = False
+
+        def __init__(self, _session: Any, share_name: str) -> None:
+            trees.append(share_name)
+
+        def connect(self, **_kwargs: Any) -> None:
+            pass
+
+    monkeypatch.setattr(_pool, "register_session", lambda *_a, **_k: _Session())
+    monkeypatch.setattr(_pool, "TreeConnect", _Tree)
+    remote = nas_stream._remote_path("cast/trip/clip.mp4", "nas.invalid", share)
+    _tree, rest = _pool.get_smb_tree(remote)
+    assert (trees[0].rsplit("\\", 1)[1], rest) == expected

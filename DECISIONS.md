@@ -3486,4 +3486,6 @@ Limits. Most phone clips are HEVC, which Google does not list for Chromecast 1st
 
 Installed Companion 1.48.0 on Wireless. Wheel SHA-256 `a9222017f9da6e2c07e881f8f69a1022870a074f9de149e668bbc1c5ad72720d`. The 1.47.1 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1480/`. Release backups now leave out `hanova_media`. Five copies of that cache had filled 2.7 GB of the robot's disk.
 
+NAS account. The robot no longer stores the NAS administrator login. It has its own account that reads only the two video folders, each published as a hidden read-only share, with `HANOVA_NAS_SHARE=/`. It cannot write, open other shares or use SSH.
+
 Rollback. Reinstall the 1.47.1 wheel, or only unset `HANOVA_AWAY_NAS_HOST` and `HANOVA_HOME_GATEWAYS`. Remove Tailscale with `sudo apt remove tailscale` on the robot.
