@@ -21,6 +21,7 @@ default_tools = [
   "draw_picture",
   "drive",
   "email_send",
+  "wifi",
 ]
 voice = "cedar"
 # greeting is injected as a synthetic USER turn (huggingface_realtime.py:454-482),

@@ -5,6 +5,12 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.49.0 built, not installed, 2026-12-30.** Reachy can learn a Wi-Fi network
+from a QR code or a printed label, save it after a spoken yes, switch to a
+saved network with a fallback, and report each step. It adds the `wifi` tool,
+offered by GPT-Live only, and the `zxing-cpp` dependency. An independent
+review's defects were fixed. The full suite passed 2,689 tests with 31 skips. Nothing has run on the robot. See D-064 and `WIFI-1490-LEARN`.
+
 **1.48.0 installed on Wireless, 2026-12-24.** Away mode plays NAS videos on a
 Chromecast beside Reachy, through Tailscale and without Home Assistant. The
 exclusive SMB open is fixed. The full suite passed 2,365 tests with 31 skips.
@@ -196,6 +202,11 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Install 1.49.0 when the owner asks, then run `WIFI-1490-LEARN` with a phone
+hotspot: QR code, printed label, a refusal, a switch that works and one that
+fails. Check `sudo -n nmcli connection add` is allowed for the app's user first, and
+the robot-only items D-064 lists.
 
 Finish `AWAY-1480-CAST` with a clip at home and one on the phone hotspot. If
 home clips end when Reachy sleeps, check `HANOVA_NAS_HTTP_BASE` answers first.

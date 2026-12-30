@@ -128,9 +128,13 @@ def test_the_core_is_the_twenty_tools_and_nothing_else() -> None:
 
 
 def test_every_registered_tool_is_sent_or_deliberately_hidden(registry: ModuleType) -> None:
-    """A registered tool outside the core is unreachable, so the only ones allowed are the two SystemTools."""
+    """A registered tool outside the core is unreachable here, so each one is hidden on purpose.
+
+    The two SystemTools, and `wifi` (D-064), which only GPT-Live offers: the
+    Realtime surface cannot check that its yes came in a later turn.
+    """
     registered = set(registry.get_tools())
-    assert registered - CORE_TOOL_NAMES - set(registry.EXTRA_TOOLS) == {"task_status", "task_cancel"}
+    assert registered - CORE_TOOL_NAMES - set(registry.EXTRA_TOOLS) == {"task_status", "task_cancel", "wifi"}
     assert CORE_TOOL_NAMES <= registered
 
 

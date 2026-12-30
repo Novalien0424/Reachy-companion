@@ -1,3 +1,14 @@
+# Session handoff — 2026-12-30 (1.49.0 built, not installed)
+
+The `wifi` tool is in the tree: show Reachy a Wi-Fi QR code or a printed name
+and password, and it saves the network after a yes. It can switch to a saved
+network and comes back if that fails. Only GPT-Live offers it. D-064 has the
+design, limits, review and rollback. One limit is the operator's to decide:
+`sudo` logs the password argument to the robot's journal.
+
+Only offline checks ran. The robot still has 1.48.0. Next, install on request
+and run `WIFI-1490-LEARN` with a phone hotspot.
+
 # Session handoff — 2026-12-24 (1.48.0 installed)
 
 Away mode is installed and configured. D-063 has the design, limits and

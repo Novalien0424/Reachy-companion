@@ -79,6 +79,14 @@ _DESCRIPTIONS = {
         "youtube/nas."
     ),
     "drive": "List files in the user's configured Google Drive.",
+    "wifi": (
+        "The robot's own Wi-Fi, only on request. scan takes a few photos and keeps the sharpest: a Wi-Fi QR code is "
+        "read locally and returns needs_confirmation; otherwise photo_ready attaches the photo, so read the printed "
+        "name and password exactly and call save, or say which part is unclear without guessing. save and join return "
+        "needs_confirmation: relay the whole summary, spelling a password character by character, and send confirm "
+        "only after the caller's yes in a later turn. Saving keeps the current connection; join switches now and "
+        "falls back if it fails. Report each returned status as it is. Other pictures use camera."
+    ),
     "summarize_conversation": (
         "In record mode, summarize this visit's running record for recap or meeting notes. Personal remembered facts "
         "use memory; current view uses camera."
@@ -116,6 +124,12 @@ _PARAMETER_DESCRIPTIONS = {
         "screen": "For play: screen name, only when a result asked which.",
     },
     "drive": {"action": "List cloud files."},
+    "wifi": {
+        "action": "scan photographs the shown network; save stores it; join switches to a saved one; status reports.",
+        "ssid": "Network name exactly as printed or listed.",
+        "password": "For save: exactly as printed. Omit for an open network.",
+        "confirm": "true only after the caller's yes in a later turn.",
+    },
     "pollen_robotics_reachy_mini_time_tool__get_time": {
         "timezone": "IANA zone, e.g. Asia/Tokyo; empty means local.",
         "compare_timezone": "Optional second IANA zone.",

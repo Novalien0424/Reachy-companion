@@ -45,6 +45,14 @@ When a short local speech segment occurs during playback, speech or an active jo
 
 In Group, try “Could you, Richie, pause the video?” or 「請暫停播放，瑞奇」. The app checks for the name anywhere in that request. GPT-Live uses tone and context to distinguish a direct request from a remark about Reachy. If the caption misses the name, the request can still be blocked. In Solo, Live can delegate on fresh speech before its caption arrives. A still, memory lookup or agreement to switch video sources still requires transcript evidence. Check the receiver before repeating a launch. An operation already submitted to a device or image service may still finish after cancellation.
 
+## Wi-Fi
+
+Hold a Wi-Fi QR code or a printed network name and password in front of Reachy and say 「幫我記住這個 Wi-Fi」. Reachy takes five photos and uses the sharpest. It reads a QR code on the robot. With no QR code the photo goes to OpenAI, and Reachy spells the password back. Say yes to save. Reachy stays on its current network and joins the new one when it is in range and the current one is not. The same holds after a restart: with several saved networks in range it takes the one it used last.
+
+To move now, say 「切換到剛才那個 Wi-Fi」 and answer yes. The conversation pauses for up to a minute. Reachy returns to the previous network if the new one fails or has no internet, then says how it went. A new Wi-Fi request cancels a question you have not answered. Ask 「你現在連哪個網路？」 for the current and saved networks.
+
+Reachy has to be online to hear you, so save the next place's network before you leave. In Group include the name in each request and in the yes. Forget a saved network from the robot's dashboard. This needs the Wireless robot and GPT-Live, and is not available in Record.
+
 ## Sound
 
 The SDK plays its own `wake_up.wav` and `go_sleep.wav` when the corresponding motions run. Starting an already awake app may skip the wake sound. Live provides the words and voice. The robot applies its existing VoiceFX preset before playback, including a five-semitone pitch lift with duration preservation and a 2 ms comb filter and 250 Hz ring modulation. The preset is an approximation of the character in speech. The stock effects remain separate.

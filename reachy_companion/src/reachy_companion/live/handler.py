@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from reachy_companion import wifi_profiles
 from reachy_companion.hanova import tv_session, audio_drain, music_hooks
 from reachy_companion.streaming import wait_for_item, audio_to_int16
 from reachy_companion.record_mode import clear_record_log, record_room_transcript
@@ -598,7 +599,8 @@ class LiveHandler(ConversationHandler):
             self._emit_transcript(speaker, text, True)
             if self.mode is ConversationMode.RECORD:
                 record_room_transcript(self.deps, speaker, text)
-            elif self.guard.leading_name:
+            elif self.guard.leading_name and not wifi_profiles.speech_is_private():
+                # Not while a Wi-Fi password is being spelled back (D-064).
                 record_transcript(self.deps, speaker, text)
             if speaker == "user":
                 logger.info(
@@ -749,6 +751,10 @@ class LiveHandler(ConversationHandler):
         )
         token = await music_hooks.on_session_started(self.deps)
         watcher = asyncio.create_task(self._watch_tv())
+        # A session that starts after a Wi-Fi switch reports it. One that was
+        # open during the switch may be dead without knowing it, so it ends
+        # and lets the next one speak (D-064).
+        wifi_result_due = wifi_profiles.report_pending()
         try:
             settings = await self._settings()
             await peer.connect(key, settings)
@@ -786,6 +792,17 @@ class LiveHandler(ConversationHandler):
                     if now - self._latest[role] > (1.5 if role == "user" else 0.8):
                         self._flush_text(role)
                 await self._sync_video(now)
+                if wifi_profiles.report_pending() and not self.deps.sleep_requested:
+                    if not wifi_result_due:
+                        logger.info("Live session ends after a Wi-Fi switch; the next one reports it")
+                        break
+                    wifi_result_due = False
+                    report = wifi_profiles.peek_report()
+                    if report:
+                        self._permit_reply()
+                        await self._append(report, "commentary")
+                        # Cleared only once sent: a failed send leaves it for the next session.
+                        wifi_profiles.take_report()
                 if tools.farewell_requested and self._sleep_task is None:
                     self._sleep_task = asyncio.create_task(self._finish_visit())
         finally:

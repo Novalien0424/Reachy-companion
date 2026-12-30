@@ -14,6 +14,10 @@ and memory tools became four families, and everything left fits under the
 "fewer than 20" line at once. The time tool made it 20, with the operator's OK
 (2026-11-01, D-047).
 
+The `wifi` tool (D-064) is registered but is not one of the 20: only GPT-Live
+offers it (`live/delegation.py`), because only Live can check that the yes to a
+network change came in a later turn than the read-back.
+
 Result at the start of every turn: 20 tools in 一對一 and 多人, and 4 local tools
 in 紀錄模式. Every count is "plus any `EXTRA_TOOLS`": MCP tool spaces are never
 hidden in any mode, so they sit on top of these. The phase rule OpenAI gives

@@ -55,6 +55,8 @@ EXPECTED_TOOLS = (
     "draw_picture",
     "drive",
     "email_send",
+    # D-064: the robot's own Wi-Fi. Registered here, offered by GPT-Live only.
+    "wifi",
 )
 
 
@@ -73,10 +75,10 @@ def test_locked_profile_ships_exactly_the_expected_tools() -> None:
     Two system tools (`task_status`, `task_cancel`) are appended at registry
     build time (`tools/core_tools.py:_read_profile_tool_names`), but since
     1.30.0 they are hidden from the session in every mode, so the session the
-    operator sees advertises exactly these 20.
+    operator sees advertises these, less `wifi` (D-064), which only GPT-Live offers.
     """
     assert tuple(read_profile(LOCKED_PROFILE).default_tools) == EXPECTED_TOOLS
-    assert len(EXPECTED_TOOLS) == 20
+    assert len(EXPECTED_TOOLS) == 21
 
 
 def test_locked_profile_can_be_told_to_go_to_sleep() -> None:

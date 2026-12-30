@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "WIFI-1490-LEARN",
+      "behavior": "On request Reachy photographs a Wi-Fi QR code or a printed name and password, keeps the sharpest of five photos, reads the network, reads it back and saves it after a yes. Saving keeps the current connection. On request it switches to a saved network and returns to the previous one if that fails. It reports each step.",
+      "verification": "On the Wireless robot: show a phone hotspot QR code and say 「幫我記住這個 Wi-Fi」, answer yes, and check the network in the dashboard's saved list with the connection unchanged. Repeat with a printed label and compare the spelled password. Say no once and check nothing is saved. Ask to switch to the hotspot and back, once with the hotspot off. Ask which network Reachy is on. Check the visit summary holds no password.",
+      "state": "implemented-unverified",
+      "evidence": "Offline only, 2026-12-30: tests/test_wifi_scan.py, tests/test_wifi_profiles.py and tests/test_wifi_tool.py cover the QR parser, the real decoder on a generated code, the photo choice, the exact nmcli commands against a scripted NetworkManager, the confirmation rail on Live, a superseded or mismatched yes, a second look, hidden networks, the closed transcript and the spoken switch result. An independent review's defects were fixed the same day. Full suite 2,689 passed, 31 skipped. Not installed. No real nmcli call, label reading, read-back or switch has run. See D-064.",
+      "next": "Install 1.49.0 when the owner asks, then run the verification with a phone hotspot."
+    },
+    {
       "id": "AWAY-1480-CAST",
       "behavior": "On another network, find and play NAS videos on a Chromecast that shares Reachy's Wi-Fi. Pause, resume, stop and skip there. At home nothing changes.",
       "verification": "On the phone hotspot with one Chromecast, list, play, pause, resume, skip and stop a clip. Repeat at the second site, which uses the home address range. Then play a clip at home.",

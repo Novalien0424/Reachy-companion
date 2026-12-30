@@ -9,6 +9,16 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.49.0] — 2026-12-30 · Wi-Fi from the camera (not installed yet)
+
+- Show Reachy a Wi-Fi QR code or a printed network name and password and ask it to remember the network. It takes five photos, uses the sharpest and says what it found.
+- A QR code is read on the robot. A printed password is read from the photo and spelled back. Nothing is saved before a yes.
+- Saving keeps the current connection. Reachy joins the new network when it is in range and the current one is not, also after a restart.
+- Ask Reachy to switch to a saved network. It goes back to the previous one if the new one fails or has no internet, then says how it went.
+- Ask which network Reachy is on and which ones it knows.
+- GPT-Live only. The Realtime fallback does not offer it.
+- New dependency: `zxing-cpp`.
+
 ## [1.48.0] — 2026-12-24 · Family videos away from home
 
 - On another network, find and play NAS videos through Tailscale on a Chromecast that shares Reachy's Wi-Fi. Pause, resume, stop, skip, YouTube and pictures use the same TV. Set `HANOVA_AWAY_NAS_HOST` to turn it on.

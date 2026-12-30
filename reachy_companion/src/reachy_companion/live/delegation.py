@@ -23,6 +23,7 @@ from collections.abc import Callable, Awaitable
 
 from jsonschema import Draft202012Validator
 
+from reachy_companion import wifi_profiles
 from reachy_companion.hanova import settings
 from reachy_companion.memory import list_memory_facts
 from reachy_companion.toolboxes import CORE_TOOL_NAMES
@@ -48,6 +49,18 @@ _STILL_REQUEST = re.compile(
     r"what (?:do|can) you see|what am i (?:holding|wearing))\b",
     re.IGNORECASE,
 )
+# A Wi-Fi scan photographs what the caller holds up, and the photo goes to the
+# backend when no QR code is in it. The caller has to have asked about a network.
+_WIFI_SCAN_REQUEST = re.compile(
+    r"wi-?\s?fi|無線|網路|密碼|熱點|二維碼|條碼|qr|ssid|hotspot|network|password", re.IGNORECASE
+)
+_IMAGE_TOOLS = _STILL_TOOLS | {"wifi"}
+# Offered by Live alone. Its yes is checked against the delegation that asked,
+# which the Realtime fallback has no way to do.
+_LIVE_ONLY = {"wifi"}
+# After a scan or a reading that did not work out, "is this better?" is a fresh
+# request to look again, with or without the word Wi-Fi in it.
+_WIFI_RETRY_S = 90.0
 _STILL_DENIAL = re.compile(r"不要|別拍|別看|不用拍|不用看|停止|\b(?:don't|do not|stop|never)\b", re.IGNORECASE)
 _MAX_STILL_AGE_S = 15.0
 _MAX_IMAGE_BASE64 = 2_000_000
@@ -165,9 +178,11 @@ class LiveDelegation:
         self._transcript_end_ms: int | float | None = None
         self._transcript_at = 0.0
         self._still_used_at = 0.0
+        self._armed: dict[str, str] = {}
+        self._wifi_retry_until = 0.0
 
     def _available_spec(self, tool: Tool) -> dict[str, Any] | None:
-        if tool.name not in CORE_TOOL_NAMES or tool.name in _BLOCKED:
+        if (tool.name not in CORE_TOOL_NAMES and tool.name not in _LIVE_ONLY) or tool.name in _BLOCKED:
             # Arbitrary extra MCP tools can perform writes without Reachy's
             # confirmation controls. The known read-only search/time names
             # are already included in CORE_TOOL_NAMES.
@@ -185,6 +200,8 @@ class LiveDelegation:
         if tool.name == "face" and (
             not self._deps.camera_enabled or self._deps.face_recognizer is None or self._sharing()
         ):
+            return None
+        if tool.name == "wifi" and not wifi_profiles.available():
             return None
         if tool.name == "set_conversation_mode" and self._deps.set_conversation_mode is None:
             return None
@@ -500,11 +517,12 @@ class LiveDelegation:
             and not self._deps.sleep_requested
         )
 
-    def _take_still_permission(self, active: _Response) -> bool:
+    def _take_still_permission(self, active: _Response, *patterns: re.Pattern[str], follow_up: bool = False) -> bool:
+        request = active.request if active.request is not None else self._transcript
         if (
             self._transcript_at <= self._still_used_at
             or time.monotonic() - self._transcript_at > _MAX_STILL_AGE_S
-            or not _STILL_REQUEST.search(active.request if active.request is not None else self._transcript)
+            or not (follow_up or any(pattern.search(request) for pattern in patterns))
             or _STILL_DENIAL.search(self._transcript)
         ):
             return False
@@ -565,17 +583,33 @@ class LiveDelegation:
             logger.info("Live NAS action=%s", args["action"])
         if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
             return {"status": "already_submitted", "instruction": "Do not retry this skip."}, None
-        if name in _STILL_TOOLS and not self._take_still_permission(active):
+        if name in _STILL_TOOLS and not self._take_still_permission(active, _STILL_REQUEST):
             return {"error": "A fresh explicit caller request is required for a still picture."}, None
+        if name == "wifi" and args.get("confirm") is True:
+            # The read-back and the yes are two caller turns. An approval that
+            # arrives in the delegation that asked for it is the model's own.
+            if self._armed.get(name) in (None, active.delegation_id):
+                return {"error": "未執行。先把確認內容念給對方聽，等對方在下一句親口答應後才能確認。"}, None
+        elif (
+            name == "wifi"
+            and args.get("action") == "scan"
+            and not self._take_still_permission(
+                active, _WIFI_SCAN_REQUEST, _STILL_REQUEST, follow_up=time.monotonic() < self._wifi_retry_until
+            )
+        ):
+            return {"error": "A fresh explicit caller request about a Wi-Fi network is required to scan one."}, None
         if name == "pollen_robotics_reachy_mini_time_tool__get_time":
             return _clock_result(args), None
         fingerprint = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
-        if fingerprint in self._uncertain_actions:
+        # Wi-Fi calls repeat by design (scan again, yes again) and each write is
+        # single-use behind its own gate, so an interrupted one must not block the next.
+        tracked = name != "wifi"
+        if tracked and fingerprint in self._uncertain_actions:
             return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
         # A repeated request cannot dispatch twice in a continuation.
         # A new request gets a fresh delegation.
         launch = media_request(name, args.get("action"))
-        if not launch:
+        if not launch and tracked:
             active.started_actions.add(fingerprint)
         # A NAS miss requires a new caller turn, not another backend response.
         # Keep the existing YouTube facade's consent check and refusal even if
@@ -597,10 +631,12 @@ class LiveDelegation:
                     self.media.cancel()
                 result = await execute()
         except asyncio.CancelledError:
-            self._uncertain_actions.add(fingerprint)
+            if tracked:
+                self._uncertain_actions.add(fingerprint)
             raise
         except Exception:
-            self._uncertain_actions.add(fingerprint)
+            if tracked:
+                self._uncertain_actions.add(fingerprint)
             logger.warning("Live tool execution failed")
             return {"error": "Tool execution failed; verify the action's outcome before retrying."}, None
         if name == "nas" and self._deps.youtube_needs_consent:
@@ -611,7 +647,7 @@ class LiveDelegation:
         result.pop("url", None)  # Keep robot-local image and media URLs on the robot.
         image = result.pop("b64_im", None)
         if image is not None:
-            if name not in _STILL_TOOLS or not self._can_execute(active):
+            if name not in _IMAGE_TOOLS or not self._can_execute(active):
                 return {"error": "Image is no longer authorized."}, None
             if not isinstance(image, str) or len(image) > _MAX_IMAGE_BASE64:
                 return {"error": "Still picture exceeds the supported size."}, None
@@ -622,6 +658,15 @@ class LiveDelegation:
             if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
                 return {"error": "Still picture is not a JPEG."}, None
             result["image_attached"] = True
+        if name == "wifi" and args.get("action") != "status":
+            # The tool drops an unanswered read-back on every new request, so
+            # this follows it: only the latest one can be answered.
+            if result.get("status") == "needs_confirmation":
+                self._armed[name] = active.delegation_id
+            else:
+                self._armed.pop(name, None)
+            if args.get("confirm") is not True:
+                self._wifi_retry_until = time.monotonic() + _WIFI_RETRY_S
         return result, image
 
     async def _command(self, active: _Response, event: dict[str, Any]) -> None:
@@ -673,7 +718,8 @@ class LiveDelegation:
                                         {
                                             "type": "input_image",
                                             "image_url": f"data:image/jpeg;base64,{image}",
-                                            "detail": "auto",
+                                            # Printed credentials are small text.
+                                            "detail": "high" if name == "wifi" else "auto",
                                         }
                                     ],
                                 },

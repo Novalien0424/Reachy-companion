@@ -131,6 +131,12 @@ and interruption history.
   wake picks up the newest NAS video index.
 - **Wi-Fi.** It rejoins Wi-Fi on its own after a drop (a watchdog, proven on a
   real drop).
+  - **Learn a network.** Asked to, it photographs a Wi-Fi QR code or a printed
+    name and password, uses the sharpest of a few photos, reads the network
+    back and saves it after a yes. Saving keeps the current connection.
+  - **Switch.** Asked to, it joins a saved network and returns to the previous
+    one if that fails.
+  - **Report.** It says what it found, what it saved and how a switch went.
 - **Missing services.** It starts normally with any optional service missing.
   A tool whose configuration is absent says it is unavailable.
 
@@ -187,6 +193,8 @@ capabilities are built and in daily use but not yet formally verified;
   runs the action that was read back, not new arguments.
 - **Privacy:**
   - only requested stills or explicitly shared video go to OpenAI for vision;
+  - a Wi-Fi password in a QR code stays on the robot. A printed one is in the
+    requested photo and is spoken back for the yes;
   - face recognition templates stay on the robot;
   - secrets live in `.env` files, never in source;
   - no tool text carries a personal identifier.
