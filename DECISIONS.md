@@ -3515,4 +3515,6 @@ Read on the robot, 2026-12-30, changing nothing (NetworkManager 1.52.1): the hot
 
 Review, 2026-12-30. An independent review before any install found defects, all fixed and tested the same day: a switch with no known way back, a bare-connection internet check, a yes that could run a different parked action, a scan blocked for the rest of a session after an interruption, a spelled password reaching the visit transcript, hidden networks that could never be joined, and several QR type variants.
 
+Installed Companion 1.49.0 on Wireless, 2026-12-30, with the app stopped before and after. Wheel SHA-256 `a28c27d7bb307ce3bc9d9567369d0ddbf50b22af1daa7b9e57775ef4276e5a18`. The install added `zxing-cpp` 3.2.3 and changed nothing else; the SDK stays 1.13.0. On the robot the decoder read a generated Wi-Fi code and the app finds `nmcli`. The 1.48.0 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1490/`. `pip check` reports mediapipe against protobuf 7, a state from 2026-10-29 that this install did not touch. The owner asked for no room test yet, so no network was saved or switched.
+
 Rollback. Remove `wifi` from the locked profile and from `_LIVE_ONLY` in `live/delegation.py`, or reinstall the 1.48.0 wheel. Forget a saved network from the dashboard.
