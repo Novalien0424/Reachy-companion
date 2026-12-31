@@ -119,7 +119,6 @@ import soxr
 import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import lfilter
-from numpy.lib.stride_tricks import sliding_window_view
 
 from reachy_companion.audio.envparse import env_bool, env_float
 
@@ -331,7 +330,6 @@ class _WSOLATimeStretcher:
         lo = max(0, start - self.tolerance)
         hi = start + self.tolerance
         region = self._buffer[lo : hi + self.window]
-        candidates = sliding_window_view(region, self.window)
 
         squares = np.empty(region.size + 1, dtype=np.float64)
         squares[0] = 0.0
@@ -343,7 +341,9 @@ class _WSOLATimeStretcher:
         if reference <= 0.0 or peak <= 0.0:
             return start  # digital silence on one side: no alignment to find
 
-        correlation = np.asarray(candidates @ natural, dtype=np.float64)
+        # One C call. A matrix product over a sliding view gives the same numbers
+        # an order of magnitude slower, and this runs for every speech packet.
+        correlation = np.asarray(np.correlate(region, natural, mode="valid"), dtype=np.float64)
         score = correlation / np.sqrt(energy * reference + 1e-20)
         return lo + int(np.argmax(score))
 

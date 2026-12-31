@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, call
 import numpy as np
 import pytest
 
+from reachy_mini import MoveBusyError
+from reachy_mini.io.protocol import StopMoveCmd
 from reachy_mini.reachy_mini import SLEEP_HEAD_POSE
 from reachy_companion import app_lifecycle
 from reachy_companion.tools.core_tools import ToolDependencies
@@ -354,3 +356,62 @@ def test_sleep_drain_cap_clamps(monkeypatch):
     assert app_lifecycle.sleep_drain_cap_s() == 15.0
     monkeypatch.setenv("SLEEP_GOODBYE_DRAIN_CAP_S", "nonsense")
     assert app_lifecycle.sleep_drain_cap_s() == 10.0
+
+
+def test_a_move_waits_for_another_clients_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A move the daemon refuses as busy is tried again once the other move ends."""
+    monkeypatch.setattr(app_lifecycle, "_MOVE_BUSY_STEP_S", 0.0)
+    robot = MagicMock()
+    move = MagicMock(side_effect=[MoveBusyError("busy"), MoveBusyError("busy"), None])
+
+    app_lifecycle.run_move(robot, move, MagicMock(), "wake up")
+
+    assert move.call_count == 3
+    robot.client.send_command.assert_not_called()
+
+
+def test_a_move_that_must_win_stops_the_other_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lying down asks the daemon to stop the move in its way, then tries again."""
+    monkeypatch.setattr(app_lifecycle, "_MOVE_BUSY_STEP_S", 0.0)
+    robot = MagicMock()
+    move = MagicMock(side_effect=[MoveBusyError("busy"), None])
+
+    app_lifecycle.run_move(robot, move, MagicMock(), "lie down", take_over=True)
+
+    assert move.call_count == 2
+    (command,), _ = robot.client.send_command.call_args
+    assert isinstance(command, StopMoveCmd)
+
+
+def test_a_move_gives_up_when_the_other_move_never_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A move that stays blocked past the wait raises, so the caller can report it."""
+    monkeypatch.setattr(app_lifecycle, "_MOVE_BUSY_STEP_S", 0.0)
+    monkeypatch.setattr(app_lifecycle, "_MOVE_BUSY_WAIT_S", 0.0)
+    move = MagicMock(side_effect=MoveBusyError("busy"))
+
+    with pytest.raises(MoveBusyError):
+        app_lifecycle.run_move(MagicMock(), move, MagicMock(), "lie down", take_over=True)
+
+    assert move.call_count == 1
+
+
+def test_a_failed_stop_request_does_not_end_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The move is still tried again when the stop request itself fails."""
+    monkeypatch.setattr(app_lifecycle, "_MOVE_BUSY_STEP_S", 0.0)
+    robot = MagicMock()
+    robot.client.send_command.side_effect = ConnectionError("lost")
+    move = MagicMock(side_effect=[MoveBusyError("busy"), None])
+
+    app_lifecycle.run_move(robot, move, MagicMock(), "lie down", take_over=True)
+
+    assert move.call_count == 2
+
+
+def test_other_move_errors_are_not_retried() -> None:
+    """Only a busy refusal is waited out; any other failure surfaces at once."""
+    move = MagicMock(side_effect=RuntimeError("motor fault"))
+
+    with pytest.raises(RuntimeError, match="motor fault"):
+        app_lifecycle.run_move(MagicMock(), move, MagicMock(), "wake up")
+
+    assert move.call_count == 1

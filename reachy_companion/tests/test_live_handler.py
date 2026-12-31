@@ -686,3 +686,19 @@ def test_speech_that_waited_too_long_for_the_loop_is_dropped_and_counted():
     peer._play(b"\x00\x00")
     peer._sample(sink)
     assert loop.call_soon_threadsafe.call_count == 76
+
+
+@pytest.mark.asyncio
+async def test_an_operator_interrupt_on_the_loop_runs_before_what_follows(live_conversation):
+    """Deferred, the interrupt would close the reply window an operator's `say` opens next."""
+    h, clock, _ = live_conversation
+    h.loop = asyncio.get_running_loop()
+    h._reply_until = clock.now + 5
+
+    h.on_external_interrupt()
+
+    assert h._reply_until == 0.0
+    h.player.reset.assert_called_once_with()
+    await h.say("晚餐好了")
+    await asyncio.sleep(0)
+    assert h._may_speak()

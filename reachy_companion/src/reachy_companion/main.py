@@ -409,7 +409,7 @@ def run(
                     logger.error("Error stopping movement manager before sleep pose: %s", e)
 
                 try:
-                    robot.goto_sleep()
+                    app_lifecycle.run_move(robot, robot.goto_sleep, logger, "lie down", take_over=True)
                 except Exception as e:
                     sleep_error = f"{type(e).__name__}: {e}"
                     logger.error("Failed to move Reachy Mini to sleep pose: %s", e)

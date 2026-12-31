@@ -1,5 +1,7 @@
 import base64
+import asyncio
 import logging
+import threading
 from typing import Any, Dict
 
 from reachy_companion.hanova import tv_session
@@ -7,6 +9,23 @@ from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
 
 logger = logging.getLogger(__name__)
+
+_STILL_LOCK = threading.Lock()
+
+
+def _grab_still(media: Any) -> bytes | None:
+    with _STILL_LOCK:
+        jpeg: bytes | None = media.get_frame_jpeg()
+    return jpeg
+
+
+async def take_still(deps: ToolDependencies) -> bytes | None:
+    """Grab one JPEG from the camera without blocking the event loop.
+
+    The grab and the encode take tens of milliseconds on the robot, and speech
+    shares the loop. One still at a time: the SDK encodes through one pipeline.
+    """
+    return await asyncio.to_thread(_grab_still, deps.reachy_mini.media)
 
 
 class Camera(Tool):
@@ -47,7 +66,7 @@ class Camera(Tool):
             logger.error("Camera is disabled")
             return {"error": "Camera is disabled"}
 
-        jpeg_bytes = deps.reachy_mini.media.get_frame_jpeg()
+        jpeg_bytes = await take_still(deps)
         if jpeg_bytes is None:
             logger.error("No frame available from camera")
             return {"error": "No frame available"}

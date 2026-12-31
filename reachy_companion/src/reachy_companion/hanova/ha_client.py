@@ -21,6 +21,7 @@ from urllib.parse import quote
 import httpx
 
 from reachy_companion.hanova import redact, settings, local_cast
+from reachy_companion.http_tls import tls_context
 
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ async def _request(method: str, path: str, payload: Dict[str, Any] | None, timeo
 
     url = f"{base_url}{path}"
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(timeout=timeout_s, verify=tls_context()) as client:
             response = await client.request(
                 method,
                 url,

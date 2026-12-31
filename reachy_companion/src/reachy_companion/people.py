@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 
 from reachy_companion import faces, memory
+from reachy_companion.safe_write import keep_unreadable_copy
 
 
 logger = logging.getLogger(__name__)
@@ -218,6 +219,7 @@ def _read_people_file(path: Path) -> list[PersonRecord]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         logger.warning("Failed to parse person store at %s: %s", path, exc)
+        keep_unreadable_copy(path)
         return []
 
     if not isinstance(parsed, Mapping):

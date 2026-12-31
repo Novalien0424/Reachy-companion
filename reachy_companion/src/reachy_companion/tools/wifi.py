@@ -218,6 +218,10 @@ class Wifi(Tool):
 
     async def _propose_save(self, deps: ToolDependencies, network: WifiNetwork, source: str) -> Dict[str, Any]:
         """Check one network and park it for the user's yes. Changes nothing."""
+        if source != "qr_code" and network.password:
+            # Before any check that can turn the request down: a password that
+            # was said aloud is in the transcript whether or not it is accepted.
+            _keep_password_out_of_the_transcript(deps)
         problem = wifi_scan.problem_with(network)
         if problem is not None:
             return {"ok": False, "status": "invalid_network", "error": problem}
@@ -244,8 +248,6 @@ class Wifi(Tool):
         else:
             summary = f"{verb} the Wi-Fi network “{network.ssid}” as an open network with no password"
         armed = GATE.arm(self.name, summary, {"op": "save", "network": network})
-        if source != "qr_code" and network.password and armed.get("status") == "needs_confirmation":
-            _keep_password_out_of_the_transcript(deps)
         return {**armed, "ssid": network.ssid, "source": source}
 
     async def _propose_join(self, wanted: str) -> Dict[str, Any]:

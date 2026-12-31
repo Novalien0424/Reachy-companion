@@ -29,6 +29,8 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
+from reachy_companion.safe_write import keep_unreadable_copy
+
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +181,7 @@ def _read_faces_file(path: Path) -> list[FaceRecord]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         logger.warning("Failed to parse face store at %s: %s", path, exc)
+        keep_unreadable_copy(path)
         return []
 
     if not isinstance(parsed, Mapping):

@@ -10,6 +10,8 @@ from pathlib import Path
 from dataclasses import dataclass
 from collections.abc import Mapping
 
+from reachy_companion.safe_write import keep_unreadable_copy
+
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,7 @@ def _read_memory_file(path: Path) -> list[MemoryFact]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         logger.warning("Failed to parse memory store at %s: %s", path, exc)
+        keep_unreadable_copy(path)
         return []
 
     if not isinstance(parsed, Mapping):

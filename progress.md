@@ -5,13 +5,20 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.49.1 installed, not heard in a conversation yet, 2026-12-31.** Live speech no longer cuts out and
+**1.50.0 installed on daemon 1.16.0, no conversation on it yet, 2026-12-31.** The daemon went from
+1.13.0 to 1.16.0 through the robot's updater and its Bluetooth files were
+refreshed. The app waits out another client's move at sleep and wake, and
+carries the fixes from a performance and a defect audit: cheaper speech
+processing, no TLS set-up or camera still on the event loop, an action that
+ran once is no longer refused later, the operator's say works on Live, and a
+failed move no longer ends motion. See D-066 and `APP-1500-DAEMON-1160`.
+
+**1.49.1 installed, 2026-12-31; one conversation logged, not yet judged by ear.** Live speech no longer cuts out and
 restarts when the robot is busy: it starts with a 160 ms cushion, late speech is
 played late, and each conversation logs audio health counts. The cause was
 measured in the robot's log and reproduced in a lab copy of the speaker
-pipeline, on the Mac and on the idle robot. The daemon is three releases behind
-upstream (1.13.0, upstream 1.16.0); see `docs/research-reachy-sdk.md`. See D-065
-and `LIVE-1491-PLAYOUT`.
+pipeline, on the Mac and on the idle robot. A 190 s conversation that day had a worst
+packet gap of 91 ms and no clear. See D-065 and `LIVE-1491-PLAYOUT`.
 
 **1.49.0 installed, not room-tested, 2026-12-30.** Reachy can learn a Wi-Fi network
 from a QR code or a printed label, save it after a spoken yes, switch to a

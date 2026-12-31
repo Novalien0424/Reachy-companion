@@ -3560,3 +3560,54 @@ Not verified in a conversation. The lab's stalls are invented. The robot's own s
 Care during a visit. An SSH login and a wide journal search were heard as cut speech here. Keep checks short while someone is talking to the robot.
 
 Rollback. Set `LIVE_PLAYOUT_CUSHION_MS=0` for immediate playback, or reinstall the 1.49.0 wheel.
+
+## D-066 — Daemon 1.16.0, Bluetooth files refreshed, audit fixes in 1.50.0 (2026-12-31)
+
+**Operator authorization (2026-12-31):** "prepare the app and run the official updater, update everything and improve everything, then do another audit on performance and bugs", and for the file the updater cannot write, "go ahead and refresh the Bluetooth service file too, I auth you". Like D-033 this covers one daemon update through the robot's own updater and one privileged refresh. Any other daemon change still needs its own authorization.
+
+**Daemon.** `POST /update/start` with no app running: 1.13.0 (git, `v1.13.0`) to 1.16.0 (PyPI). The install source is PyPI again, as on a stock robot. The updater upgraded the daemon's and the apps environment's SDK dependencies; motor controller 1.6.0, IMU library 1.1.0, `winnie_nfc` 1.1.0. On first boot the daemon refreshed the official Conversation App from the Hub (1.1.1 to the current revision). The daemon environment has no broken requirement; the apps environment keeps only the mediapipe/protobuf mismatch from 2026-10-29. Telemetry stayed off and the startup app stayed `reachy_companion`. Package lists from before and after are on the robot in `~/.local/state/reachy-companion/daemon-1160/`. Rollback is `POST /update/start-from-ref?git_ref=v1.13.0`; an app built for 1.16.0 must be replaced by the 1.49.1 wheel first.
+
+**Bluetooth files.** The start-up check could not copy `/bluetooth/bluetooth_service.py` and `SOFTWARE_RESET.sh`: the robot's passwordless sudo rules do not allow it. `check_and_update_bluetooth_service` from the installed 1.16.0 was run once as root, with the account password from the repo-root `.env` fed to `sudo -S` over stdin. All five installed files match the package and the service is advertising. A later daemon release that changes these files needs the same step.
+
+**Daemon CPU with the app stopped:** 34% of one core before, 32% after, twenty seconds each.
+
+**The app after the restart.** Nineteen seconds after the daemon came up it logged "Waking up from antenna touch" and started the startup app. A conversation of 190 s followed and ended with a spoken go-to-sleep. Whether a person touched the antenna or the restart was read as a touch is not known. Its health line on 1.49.1: 3,588 packets, 9 later than 60 ms, none later than 120 ms, worst gap 91 ms, no clear, no drop. The post-update check over SSH overlapped with it for some seconds and the daemon logged one "Can't record audio fast enough".
+
+**What 1.16.0 changes for the app** is in `docs/research-reachy-sdk.md`. Acted on:
+
+- A move is refused while another client's move runs. `app_lifecycle.run_move` waits and retries for up to 8 s; for the sleep pose it also sends `StopMoveCmd`. The SDK floor is `reachy-mini>=1.16.0`.
+- A stopped app leaves the robot awake with motors on. `device_check.sh` requests the sleep pose after its stop. The app's own sleep is unchanged.
+- Not acted on: the settings page and `/rpc` now refuse a browser that comes in by a tailnet address or a host name other than `.local`. The LAN address, `.local` and the SSH tunnel work. Admitting the tailnet range is the operator's security decision.
+
+**Audit.** Two read-only reviews of the app, one for performance and one for defects, plus a source review of the SDK change. Fixed in 1.50.0:
+
+| Finding | Change |
+| --- | --- |
+| The voice effect's alignment search ran a matrix product for every speech packet on the event loop | `np.correlate`: same offsets in 4,000 trials. On the robot 2.36 ms to 1.21 ms per 20 ms packet |
+| Every Home Assistant and daemon media call built a TLS context on the event loop | One shared context (`http_tls.tls_context`). On the robot 28.5 ms to 0.18 ms per client |
+| A camera still was grabbed and JPEG-encoded on the event loop | `tools.camera.take_still`: a worker thread, one still at a time |
+| An action that had reported back could be refused for the rest of the visit as "may have happened" | Only a call the backend never heard back from is in doubt, and the doubt is said once |
+| The operator's `conversation.say` was silent on Live: the deferred interrupt closed the reply window it opened | The interrupt runs in order when called on the event loop |
+| One exception in the motion loop ended all motion for the visit | The failed move is dropped and the loop goes on |
+| A session that dropped mid-sentence left the antennas in the listening pose | The pose is released when a session ends |
+| A spoken Wi-Fi password that failed a check stayed in the visit transcript | The transcript closes before any check |
+| `.env` and the start-up settings were written in place | Whole-file writes that keep the permissions (`safe_write`) |
+| An unparsable memory, people or face store read as empty and was overwritten by the next save | The first unreadable copy is kept as `<name>.bad` |
+| The Live connect had no overall limit | 30 s |
+| The health line's `starved` count included the quiet between replies | Counted only when the speaker ran out while packets were due |
+
+Not changed, with the reason:
+
+- A local stop is not sent to the server, so the rest of a stopped answer can still arrive and play at the next voice edge. A latch that drops audio until the server goes quiet could also drop the start of the next reply; it needs a test on the robot.
+- A spoken report (Wi-Fi result, media finished) can be lost in Group mode when someone speaks before its first word.
+- Nothing but ICE ends a session whose media path is dead.
+- Each Live session leaves six descriptors and about 0.5 MB behind (measured on macOS). Each wake is a new process.
+- Face tracking in the daemon stays on while Reachy speaks unless a face is locked. That is the 2026 design: pausing earlier blocks finding a face. Its CPU share was not measured.
+- The microphone queue is unbounded: bounding it would drop words after a stall.
+- Memory tools read and write their small files on the event loop.
+
+**Checks:** 2711 passed, 31 skipped against SDK 1.16.0; ruff and mypy clean; the playback lab shows no hole in three profiles.
+
+**Installed Companion 1.50.0 on Wireless, 2026-12-31,** with the app stopped before and after. Wheel SHA-256 `1be0952e020a9ffb65daa0dd28ac52a6f09570159336012aae02caeea91b9a37`. Only the app package changed. The 1.49.1 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1500/`.
+
+**Not verified.** No conversation has run on 1.50.0. The busy-move retry, the new barge-in flush of 1.16.0 and the tracking hand-back have not been seen on the robot.

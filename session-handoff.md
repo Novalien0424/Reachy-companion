@@ -1,3 +1,19 @@
+# Session handoff — 2026-12-31 (daemon 1.16.0, app 1.50.0 installed)
+
+The owner asked for the daemon update, everything related, and an audit. The
+daemon is at 1.16.0 from PyPI, installed by the robot's updater; its Bluetooth
+files were refreshed as root with the owner's word. Companion 1.50.0 needs
+that daemon. D-066 has the authorization, the measurements, the audit table
+and what was left alone.
+
+The robot is asleep with no app running. No conversation has run on 1.50.0.
+Next, when the owner asks: the checks in `APP-1500-DAEMON-1160`. Open
+questions for the owner: how the 13:05 conversation sounded, whether an
+antenna was touched then, and whether the settings page should accept a
+tailnet address. A stopped app now leaves the robot awake with motors on;
+scripts that stop it should request the sleep pose. Keep SSH checks short
+during a visit.
+
 # Session handoff — 2026-12-31 (1.49.1 installed)
 
 The owner reported a voice that breaks apart. The robot's log shows the Live

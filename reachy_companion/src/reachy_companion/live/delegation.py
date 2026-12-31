@@ -129,6 +129,7 @@ class _Response:
     youtube_needs_consent: bool = False
     calls: list[dict[str, Any]] = field(default_factory=list)
     started_actions: set[tuple[str, str]] = field(default_factory=set)
+    reporting: tuple[str, str] | None = None
     created: bool = False
     complete: bool = False
     continuing: bool = False
@@ -604,13 +605,17 @@ class LiveDelegation:
         # Wi-Fi calls repeat by design (scan again, yes again) and each write is
         # single-use behind its own gate, so an interrupted one must not block the next.
         tracked = name != "wifi"
+        active.reporting = None
         if tracked and fingerprint in self._uncertain_actions:
+            # Said once. The caller has now heard the doubt, so the next ask runs.
+            self._uncertain_actions.discard(fingerprint)
             return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
         # A repeated request cannot dispatch twice in a continuation.
         # A new request gets a fresh delegation.
         launch = media_request(name, args.get("action"))
         if not launch and tracked:
             active.started_actions.add(fingerprint)
+            active.reporting = fingerprint
         # A NAS miss requires a new caller turn, not another backend response.
         # Keep the existing YouTube facade's consent check and refusal even if
         # delayed transcript activity changes the shared flag mid-delegation.
@@ -738,6 +743,11 @@ class LiveDelegation:
                             },
                         },
                     )
+                    if active.reporting is not None:
+                        # The backend now knows how this call went. Only a call
+                        # it never heard back from can be in doubt later.
+                        active.started_actions.discard(active.reporting)
+                        active.reporting = None
                 if self._current(active):
                     active.continuing = True
                     if active.authorized and self._permit_reply is not None:

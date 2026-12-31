@@ -464,3 +464,16 @@ async def test_the_session_after_a_switch_says_how_it_went(monkeypatch):
     finally:
         second.events.put_nowait({"type": "session.closed", "usage": {"seconds": 1}})
         await asyncio.wait_for(task, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_spelled_password_that_is_refused_still_leaves_the_transcript(session, nm):  # noqa: F811
+    """The words were said whether or not the network could be saved."""
+    deps, now = session.deps, time.monotonic()
+    deps.session_transcript.extend([("user", "很久以前的話", now - 300), ("user", "密碼是 abc12", now - 5)])
+
+    result = await _tool(session)(deps, action="save", ssid="Phone", password="abc12")
+
+    assert result["status"] == "invalid_network"
+    assert wifi_profiles.speech_is_private()
+    assert [line[1] for line in deps.session_transcript] == ["很久以前的話"]

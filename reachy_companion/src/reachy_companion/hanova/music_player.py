@@ -12,7 +12,8 @@ would let this module report `playing` when nothing played (review round 1,
 finding 2). We call both endpoints ourselves and check the status code.
 
 **Pause is synthesised, because the daemon has none.** `POST /api/volume/set`
-changes *system* volume and plays a test beep, so it cannot duck one stream. So
+changes *system* volume (and before daemon 1.15 played a test beep), so it
+cannot duck one stream. So
 `pause_for_speech()` stops the sound and banks the elapsed offset, and
 `resume_after_speech()` re-cuts the cached mp3 from that offset with the bundled
 ffmpeg and plays the tail.
@@ -49,6 +50,7 @@ from dataclasses import dataclass
 import httpx
 
 from reachy_companion.hanova import ytdlp
+from reachy_companion.http_tls import tls_context
 
 
 logger = logging.getLogger(__name__)
@@ -84,7 +86,7 @@ async def _daemon_post(deps: Any, path: str, payload: Dict[str, Any] | None = No
     """POST one daemon media command and return whether it was acknowledged."""
     url = f"{daemon_base_url(deps)}{path}"
     try:
-        async with httpx.AsyncClient(timeout=_DAEMON_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(timeout=_DAEMON_TIMEOUT_S, verify=tls_context()) as client:
             response = await client.post(url, json=payload)
     except httpx.HTTPError:
         logger.warning("Daemon media command %s failed at the transport layer.", path)

@@ -44,6 +44,7 @@ from reachy_companion.config import (
 from reachy_companion.hanova import audio_drain
 from reachy_companion.prompts import get_session_voice, get_session_instructions
 from reachy_companion.streaming import AdditionalOutputs, audio_to_float32
+from reachy_companion.safe_write import write_text_whole
 from reachy_companion.audio.envparse import env_bool
 from reachy_companion.startup_settings import read_startup_settings, write_startup_settings
 from reachy_companion.tools.core_tools import initialize_tools, dispatch_tool_call
@@ -550,7 +551,7 @@ class LocalStream:
                 if not replaced:
                     lines.append(f"{env_name}={value}")
             final_text = "\n".join(lines) + "\n"
-            env_path.write_text(final_text, encoding="utf-8")
+            write_text_whole(env_path, final_text)
             logger.info("Persisted %s to %s", ", ".join(sorted(normalized_updates)), env_path)
 
             try:
@@ -586,7 +587,7 @@ class LocalStream:
             final_text = "\n".join(filtered_lines)
             if final_text:
                 final_text += "\n"
-            env_path.write_text(final_text, encoding="utf-8")
+            write_text_whole(env_path, final_text)
             logger.info("Removed %s from %s", ", ".join(normalized_names), env_path)
         except Exception as e:
             logger.warning("Failed to remove %s: %s", ", ".join(normalized_names), e)

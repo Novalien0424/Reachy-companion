@@ -33,7 +33,8 @@ sleep_app() {
   "${R[@]}" "$PY /tmp/rpc.py unmute >/dev/null 2>&1; curl -s -m 30 -X POST http://127.0.0.1:8000/api/apps/stop-current-app >/dev/null"
   for _ in $(seq 15); do
     sleep 2; S=$("${R[@]}" 'curl -s -m 5 http://127.0.0.1:8000/api/apps/current-app-status')
-    [ "$S" = null ] && { echo "app stopped (asleep)"; return 0; }
+    # Since daemon 1.14 a stopped app leaves the robot awake with motors on.
+    [ "$S" = null ] && { "${R[@]}" 'curl -s -m 30 -X POST http://127.0.0.1:8000/api/move/play/goto_sleep >/dev/null'; echo "app stopped; sleep pose requested"; return 0; }
   done
   "${R[@]}" 'rm -f /tmp/reachy_qa /tmp/rpc.py /tmp/tv_state.py'; echo "app still not stopped: $S (wedge? see Hard limits)"; exit 3
 }

@@ -21,6 +21,7 @@ import logging
 from typing import Any, Dict
 
 from reachy_companion.hanova import gdrive, redact, settings
+from reachy_companion.tools.camera import take_still
 from reachy_companion.hanova.gdrive import DriveError, is_transient, friendly_message
 from reachy_companion.hanova.confirm import GATE, confirmation_expired
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
@@ -80,7 +81,7 @@ class DriveUpload(Tool):
             # still read the payload before the `try` opened.
             filename = str(pending.payload["name"])
             logger.info("Tool call: drive_upload confirmed as %s", redact.text(filename))
-            frame = deps.reachy_mini.media.get_frame_jpeg()
+            frame = await take_still(deps)
             if not frame:
                 # The camera failing is transient; keep the authorisation so the
                 # user can just say "try again" (finding 4).

@@ -233,6 +233,7 @@ class MovementManager:
         self._antenna_blend_duration = 0.4  # seconds to blend back after listening
         self._last_listening_blend_time = self._now()
         self._breathing_active = False  # true when breathing move is running or queued
+        self._tick_failure_logged_at = float("-inf")
         self._last_set_target_err = 0.0
         self._set_target_err_interval = 1.0  # seconds between error logs
         self._set_target_err_suppressed = 0
@@ -913,20 +914,26 @@ class MovementManager:
                 freq_stats = self._update_frequency_stats(loop_start, prev_loop_start, freq_stats)
             prev_loop_start = loop_start
 
-            # 1) Poll external commands
-            self._poll_signals(loop_start)
+            try:
+                # 1) Poll external commands
+                self._poll_signals(loop_start)
 
-            # 2) Manage the primary move queue (start new move, end finished move, breathing)
-            self._update_primary_motion(loop_start)
+                # 2) Manage the primary move queue (start new move, end finished move, breathing)
+                self._update_primary_motion(loop_start)
 
-            # 3) Build the primary full-body pose for this tick
-            head, antennas, body_yaw = self._get_primary_pose(loop_start)
+                # 3) Build the primary full-body pose for this tick
+                head, antennas, body_yaw = self._get_primary_pose(loop_start)
 
-            # 4) Apply listening antenna freeze or blend-back
-            antennas_cmd = self._calculate_blended_antennas(antennas)
+                # 4) Apply listening antenna freeze or blend-back
+                antennas_cmd = self._calculate_blended_antennas(antennas)
 
-            # 5) Single set_target call - the only control point
-            self._issue_control_command(head, antennas_cmd, body_yaw)
+                # 5) Single set_target call - the only control point
+                self._issue_control_command(head, antennas_cmd, body_yaw)
+            except Exception:
+                # This thread is the only thing that moves the body. One move
+                # that cannot be evaluated, such as breathing from a pose the
+                # daemon reported as garbage, must not end motion for the visit.
+                self._drop_failed_move(loop_start)
 
             # 6) Adaptive sleep to align to next tick, then publish shared state
             sleep_time, freq_stats = self._schedule_next_tick(loop_start, freq_stats)
@@ -940,3 +947,12 @@ class MovementManager:
                 time.sleep(sleep_time)
 
         logger.debug("Movement control loop stopped")
+
+    def _drop_failed_move(self, now: float) -> None:
+        """Give up the move that raised and keep the control loop alive."""
+        self.state.current_move = None
+        self.state.move_start_time = None
+        self._breathing_active = False
+        if now - self._tick_failure_logged_at >= 5.0:
+            self._tick_failure_logged_at = now
+            logger.exception("Movement tick failed; the current move was dropped")

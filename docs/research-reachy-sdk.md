@@ -1,6 +1,7 @@
 # Research Map — Reachy Mini SDK (v1.10.0.dev0, commit `a258a00`)
 
-Delta-refreshed 2026-10-28 to `a9a2a42a` (v1.13.0 + dev, 1.14.0.dev0): see
+Delta-refreshed 2026-12-31 to `9746f0fa` (v1.16.0), before that 2026-10-28 to
+`a9a2a42a` (v1.13.0 + dev): see § Upstream changes v1.13.0 → v1.16.0 and
 § Upstream changes since baseline. `file:line` refs in §0–§8 are at `a258a00`.
 
 Surveyed 2026-08-16 by Opus subagent; spot-checked and accepted by orchestrator.
@@ -113,40 +114,58 @@ Python **≥3.11**; install with `uv`. Key deps: numpy≥2.2.5, scipy, onnxrunti
 7. SDK↔daemon version skew warns (`reachy_mini.py:410-431`); pin versions.
 8. Face model + emotion datasets download from HF on first use — **preload before demos** or cold cache = visible stall.
 
-## Releases after v1.13.0 (release notes only, 2026-12-31)
+## Upstream changes v1.13.0 → v1.16.0 (`9d5d5e5d` → `9746f0fa`, 2026-12-31)
 
-The robot runs daemon and SDK 1.13.0. Upstream is at v1.16.0 (2026-12-08),
-after v1.14.0, v1.15.0 and v1.15.1. Read from the GitHub release notes and
-`pyproject.toml` at each tag; the clone was not refreshed and no source was
-diffed, so check every item below in code before relying on it.
+The robot runs daemon and SDK 1.16.0 since 2026-12-31 (D-066). Read from a
+separate checkout of both tags; `reference/reachy_mini` stays at `a9a2a42a`.
+Paths are under `src/reachy_mini/` at v1.16.0.
 
-- **Daemon CPU.** 1.16.0 reads the IMU once per control tick instead of three
-  times: 36% to 32% of a core on the Wireless (#1582). 1.15.0 swaps
-  `log-throttling` for a cheaper IK-error throttle (#1550) and tears down the
-  `play_sound` playbin, which leaked its threads and replayed the file every
-  12,198 s (#1330).
-- **Audio.** 1.14.0 cuts speech cleanly on a barge-in with no leftover burst
-  (#1463). 1.16.0 fixes a head-wobbler race during playback (#1524).
-- **Start-up.** 1.14.0 reuses the media pipeline built at init (#1490) and
-  sends the daemon status on connect, saving up to 2 s per `ReachyMini()`
-  (#1489). 1.15.0 brings the API up without waiting for the boot Wi-Fi scan
-  (#1572).
-- **Stuck states.** 1.15.0 clears the app slot when stop cleanup fails, the
-  "stopping" state of D-038 (#1533), and kills an app left by a dead daemon
-  (#1570). 1.16.0 makes the SDK reconnect after a dropped socket (#1574).
-- **Changes our app would meet.** 1.14.0: `goto_target()` raises
-  `MoveBusyError` while another move runs (#1513); `moves.py` calls it once
-  and does not catch that. 1.15.0: app web servers refuse cross-site browser
-  requests to the UI and `/rpc` (#1569). 1.16.0: the first boot after a daemon
-  update refreshes the official Conversation App in the shared apps venv
-  (#1584); here it is 1.1.1, upstream 1.3.1.
-- **Modules.** Motor controller 1.5.6 here, 1.6.0 required by 1.15.0 (6 V
-  voltage cap, #1566). IMU library 1.0.0rc1 here, 1.1.0 required by 1.16.0;
-  1.0.0 fixed Wireless IMU temperatures and a suspended accelerometer (#1538).
-  Rust kinematics 1.0.3 and the dances library 0.2.1 are current.
+**Changes our app meets**
 
-None of this removes the cause of the broken voice in D-065. The stated CPU
-saving is four points of one core.
+- **A second move is refused.** `goto_target()`, and so `wake_up()` and
+  `goto_sleep()`, raise `MoveBusyError` (a `RuntimeError`, exported from
+  `reachy_mini`) while another client's move runs
+  (`daemon/backend/abstract.py:332`, `io/ws_client.py:391`). 1.13 dropped the
+  move and reported it done. `StopMoveCmd` (`io/protocol.py:888`) stops the
+  running move, whoever started it. `set_target` never raises it. Ours:
+  `app_lifecycle.run_move`.
+- **A stopped app leaves the robot awake.** After `stop-current-app` the robot
+  stays at the init pose with motors on (`apps/manager.py:473`,
+  `daemon/robot_app_lock.py:273`); 1.13 parked it about 1.5 s later. The app's
+  own sleep is unchanged: the manager sees the sleep pose and leaves the motors
+  limp. The same change always clears the app slot, the wedge of D-038.
+- **App web servers sit behind the local-network guard.** `apps/app.py:64`
+  adds `LocalNetworkGuardMiddleware`; `apps/jsonrpc_server.py:112` checks the
+  Origin. A private LAN address, `*.local`, `localhost` and clients without an
+  Origin pass. A tailnet address (the carrier-grade NAT range) loads the page but is refused
+  on `/rpc` and on writes; a MagicDNS or bare host name gets 400.
+- **A dropped socket raises and reconnects.** `io/ws_client.py:213` reconnects
+  with a 0.5 to 5 s backoff; a command during the gap raises `ConnectionError`.
+- **Barge-in flush.** `clear_player()` also flushes the mixer output and sink
+  (`media/audio_gstreamer.py:512`). `media/audio_base.py` is unchanged: the
+  200 ms gap reset, the 50 ms sink buffer and `push_audio_sample` stand.
+- **Head tracking hands back.** After a lost face and the recentre, the head
+  follows the client's pose again (`daemon/backend/abstract.py:643`).
+- **Volume route.** `POST /api/volume/set` no longer plays a test beep.
+
+**Daemon only**
+
+- IMU read once per control tick (#1582); a cheaper IK-error throttle (#1550);
+  the `play_sound` playbin torn down at end of file (#1330).
+- Media pipeline built at init reused on first start (#1490); the API no
+  longer waits for the boot Wi-Fi scan (#1572).
+- An app left by a dead daemon is killed (`apps/manager.py:110`).
+- The first boot after an update refreshes the official Conversation App when
+  it came from the Hub (`daemon/app/startup_app.py:59`).
+- Modules: motor controller 1.6.0, IMU library 1.1.0, `winnie_nfc` 1.1.0.
+  `asgiref`, `toml`, `log-throttling` and the NN kinematics engine are gone;
+  our app used none of them.
+- Outside the venvs only `/bluetooth/bluetooth_service.py` and
+  `SOFTWARE_RESET.sh` changed; `startup_check.py` and `update.py` did not.
+
+**Unchanged for us:** every SDK symbol we import, `media/audio_base.py`,
+`motion/move.py`, `utils/interpolation.py`, the REST routes the app and the
+deploy scripts call.
 
 ## Upstream changes since baseline (`a258a00` → `a9a2a42a`, 2026-10-28)
 

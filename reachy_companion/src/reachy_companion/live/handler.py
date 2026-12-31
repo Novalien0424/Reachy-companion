@@ -41,6 +41,7 @@ VOICES = (
 ).split()
 VIDEO_SECONDS = 120
 _FIRST_REPLY_SECONDS = 7.0
+_CONNECT_SECONDS = 30.0
 _CONTINUATION_SECONDS = 1.8
 _SLEEP_FIRST_AUDIO_S = 4.0
 _SLEEP_FAREWELL_WAIT_S = 10.0
@@ -493,8 +494,19 @@ class LiveHandler(ConversationHandler):
 
     def on_external_interrupt(self) -> None:
         """Handle an operator control or sleep request from either thread."""
-        if self.loop and self.loop.is_running():
-            self.loop.call_soon_threadsafe(self._interrupt)
+        loop = self.loop
+        if not loop or not loop.is_running():
+            return
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if here is loop:
+            # In order with what the caller does next. Deferred, it would run
+            # after an operator's `say` and close the reply window it opened.
+            self._interrupt()
+        else:
+            loop.call_soon_threadsafe(self._interrupt)
 
     def _interrupt(self) -> None:
         if self.deps.sleep_requested and self._sleep_quiesced:
@@ -770,7 +782,10 @@ class LiveHandler(ConversationHandler):
         wifi_result_due = wifi_profiles.report_pending()
         try:
             settings = await self._settings()
-            await peer.connect(key, settings)
+            # Bounded: a signalling step that never answers would otherwise park
+            # the session here, awake and deaf, with nothing to retry it.
+            async with asyncio.timeout(_CONNECT_SECONDS):
+                await peer.connect(key, settings)
             deadline = time.monotonic() + 12
             last_tick = last_silence = 0.0
             while not self._stop.is_set():
@@ -821,6 +836,10 @@ class LiveHandler(ConversationHandler):
         finally:
             self._cut_video()
             self._ready = False
+            # A drop in the middle of a sentence never delivers the end of
+            # speech, which would leave the antennas frozen in the listening pose.
+            with contextlib.suppress(Exception):
+                self.deps.movement_manager.set_listening(False)
             if tools.farewell_requested and self._sleep_task is None:
                 self._sleep_task = asyncio.create_task(self._finish_visit())
             watcher.cancel()

@@ -6,11 +6,13 @@ import http.client
 import urllib.error
 import urllib.request
 from typing import Any, Final
+from collections.abc import Callable
 
 import numpy as np
 import numpy.typing as npt
 
-from reachy_mini import ReachyMini
+from reachy_mini import ReachyMini, MoveBusyError
+from reachy_mini.io.protocol import StopMoveCmd
 from reachy_mini.reachy_mini import SLEEP_HEAD_POSE
 from reachy_mini.utils.interpolation import distance_between_poses
 from reachy_companion.hanova import audio_drain
@@ -22,6 +24,45 @@ _STOP_CURRENT_APP_PATH = "/api/apps/stop-current-app"
 _STOP_CURRENT_APP_TIMEOUT_S = 2.0
 _SLEEP_HEAD_TRANSLATION_TOLERANCE_M = 0.05
 _SLEEP_HEAD_ROTATION_TOLERANCE_RAD = 0.35
+_MOVE_BUSY_WAIT_S = 8.0
+_MOVE_BUSY_STEP_S = 0.4
+
+
+def run_move(
+    robot: ReachyMini,
+    move: Callable[[], None],
+    logger: logging.Logger,
+    what: str,
+    *,
+    take_over: bool = False,
+) -> None:
+    """Run a robot move that a move from another client may be blocking.
+
+    Since SDK 1.14 the daemon refuses a move while another one runs, for
+    example an emotion played from the dashboard. Before that it dropped the
+    new move and reported it done. This waits for the other move to end and
+    tries again. With ``take_over`` it also asks the daemon to stop the other
+    move, for a move that must win, such as lying down to sleep.
+
+    Raises:
+        MoveBusyError: the other move was still running after the wait.
+
+    """
+    deadline = time.monotonic() + _MOVE_BUSY_WAIT_S
+    while True:
+        try:
+            move()
+            return
+        except MoveBusyError:
+            if time.monotonic() >= deadline:
+                raise
+            logger.info("Another move is running; waiting to %s", what)
+            if take_over:
+                try:
+                    robot.client.send_command(StopMoveCmd())
+                except Exception as e:
+                    logger.debug("Could not ask the daemon to stop the other move: %s", e)
+            time.sleep(_MOVE_BUSY_STEP_S)
 
 
 def request_stop_current_app(robot: ReachyMini, logger: logging.Logger) -> bool:
@@ -82,7 +123,7 @@ def wake_up_if_sleeping(robot: ReachyMini, logger: logging.Logger) -> bool:
     logger.info("Robot is in sleep pose; running wake-up movement.")
     try:
         robot.enable_motors()
-        robot.wake_up()
+        run_move(robot, robot.wake_up, logger, "wake up")
     except Exception as e:
         logger.error("Failed to run wake-up movement: %s", e)
         return False

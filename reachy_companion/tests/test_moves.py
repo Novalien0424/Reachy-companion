@@ -522,3 +522,29 @@ def test_head_tracking_desired_reports_through_a_window() -> None:
     assert manager.head_tracking_desired() is True
     _apply_restore(manager, "look_around")
     assert manager.head_tracking_desired() is True
+
+
+def test_a_failed_tick_drops_the_move_and_the_body_keeps_moving() -> None:
+    """One move that cannot be evaluated must not end motion for the visit."""
+    robot = MagicMock()
+    robot.get_current_joint_positions.return_value = ([0.0] * 7, [0.0, 0.0])
+    robot.get_current_head_pose.return_value = np.eye(4)
+    manager = MovementManager(robot)
+    healthy = manager._get_primary_pose
+    failures = iter(range(3))
+
+    def flaky(now: float):  # type: ignore[no-untyped-def]
+        if next(failures, None) is not None:
+            raise ValueError("pose cannot be interpolated")
+        return healthy(now)
+
+    manager._get_primary_pose = flaky  # type: ignore[method-assign]
+    manager.start()
+    try:
+        deadline = time.monotonic() + 3.0
+        while robot.set_target.call_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert manager._thread is not None and manager._thread.is_alive()
+        assert robot.set_target.call_count > 0
+    finally:
+        manager.stop(reset_to_neutral=False)

@@ -691,3 +691,43 @@ async def test_recovered_skip_deduplicates_late_model_call(monkeypatch):
     assert fixture.outputs()[-1]["status"] == "already_submitted"
     assert skip.await_count == 1
     await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_an_action_that_reported_back_can_be_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A finished action is not in doubt, however the reply after it ends."""
+    tool = FakeTool("head")
+    fx = Fixture(monkeypatch, tool)
+    await fx.start("d1", "r1")
+    await fx.call("head", "c1", "d1")
+    await fx.done("d1", "r1")
+    assert fx.outputs() == [{"ok": True}]
+    # The caller speaks again before the closing sentence has finished.
+    await fx.start("d2", "r2")
+    await fx.done("d2", "r2")
+
+    await fx.start("d3", "r3")
+    await fx.call("head", "c3", "d3")
+    await fx.done("d3", "r3")
+
+    assert len(tool.calls) == 2 and fx.outputs() == [{"ok": True}, {"ok": True}]
+    await fx.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_an_action_survives_a_cut_closing_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A closing sentence that is cut off does not put the finished action in doubt."""
+    tool = FakeTool("head")
+    fx = Fixture(monkeypatch, tool)
+    await fx.start("d1", "r1")
+    await fx.call("head", "c1", "d1")
+    await fx.done("d1", "r1")
+    await fx.response("response.created", "d1", response={"id": "r1b"})
+    await fx.response("response.incomplete", "d1", response={"id": "r1b"})
+
+    await fx.start("d2", "r2")
+    await fx.call("head", "c2", "d2")
+    await fx.done("d2", "r2")
+
+    assert len(tool.calls) == 2 and fx.outputs()[1] == {"ok": True}
+    await fx.bridge.shutdown()

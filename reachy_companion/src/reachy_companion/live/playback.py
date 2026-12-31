@@ -305,7 +305,10 @@ class LivePlayback:
             for index, limit in enumerate(_LATE_S):
                 health.late[index] += gap >= limit
             health.worst_arrival_ms = max(health.worst_arrival_ms, round(gap * 1000))
-            if self._active and not self._held and 0.0 < self._plays_until < now:
+            # The speaker must have had audio in hand at the previous packet. The
+            # effects swallow a reply's first packet, so without this the quiet
+            # since the last reply would count as a hole.
+            if self._active and not self._held and self._last_packet < self._plays_until < now:
                 health.starved += 1
                 health.starved_ms += round((now - self._plays_until) * 1000)
         self._last_packet = now

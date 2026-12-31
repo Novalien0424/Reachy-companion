@@ -495,3 +495,19 @@ def test_the_health_line_holds_counts_only(monkeypatch: pytest.MonkeyPatch, rig)
     assert line.startswith("packets=10 bursts=1 late60=0 late120=0 late250=0 worst_arrival_ms=20 starved=0 ")
     assert [part.split("=")[0] for part in line.split()[7:]] == ["starved_ms", "queue_peak", "overflows"]
     assert all(part.split("=")[1].isdigit() for part in line.split())
+
+
+def test_the_quiet_between_two_replies_is_not_counted_as_a_hole(rig) -> None:
+    """Only a speaker that ran out while packets were due counts as starved."""
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    for _reply in range(3):
+        for _ in range(30):
+            playback.feed(_tone(20))
+            rig.clock.now += 0.02
+        for _ in range(150):  # three seconds with nothing to say
+            rig.clock.now += 0.02
+            playback.tick()
+        _read_pcm(rig.queue)
+
+    assert playback.health.packets == 90
+    assert playback.health.starved == 0 and playback.health.starved_ms == 0

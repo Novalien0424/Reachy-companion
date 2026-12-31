@@ -9,6 +9,18 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.50.0] — 2026-12-31 · Daemon 1.16.0 and the audit fixes
+
+- The robot's daemon and SDK are at 1.16.0. Going to sleep and waking up wait for a move another app started instead of failing.
+- A command that already ran, such as pause or a lamp, is no longer refused later in the same visit.
+- The operator's "say" is heard again on Live.
+- One failed move no longer freezes the body for the rest of the visit, and the antennas leave the listening pose when a session drops.
+- Less work per word of speech: the voice effect costs about half, and Home Assistant and media calls no longer stall the app for about 28 ms each on the robot.
+- A camera still no longer pauses speech while it is taken.
+- A spoken Wi-Fi password that is refused is also kept out of the visit transcript.
+- Settings files are written whole, and a damaged memory, people or face file is kept as `.bad` instead of being overwritten.
+- Needs daemon 1.16.0 or newer.
+
 ## [1.49.1] — 2026-12-31 · Speech that does not break apart
 
 - Reachy's Live voice no longer cuts out and restarts when the robot is busy. Speech starts with a 160 ms cushion, so short stalls are not heard.

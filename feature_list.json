@@ -1,12 +1,20 @@
 {
   "items": [
     {
+      "id": "APP-1500-DAEMON-1160",
+      "behavior": "Reachy runs on daemon and SDK 1.16.0. Sleep and wake wait out another client's move. An action that reported back can be asked for again. The operator's say is heard on Live. A failed move does not end motion. Speech costs less CPU per packet and Home Assistant or media calls no longer stall the event loop.",
+      "verification": "On the Wireless robot: a conversation of several minutes with a camera question, a pause asked twice, a lamp switched twice and a spoken go-to-sleep. Send `conversation.say` from the control page. Start an emotion from the dashboard and ask Reachy to sleep while it plays. Then read the session's `Live audio health` line and the daemon log for `MoveBusyError`.",
+      "state": "implemented-unverified",
+      "evidence": "Daemon updated through the robot's updater, 2026-12-31: `/update/install-source` reports 1.16.0 from PyPI, both environments pass their checks apart from the old mediapipe note, the five Bluetooth files match the package. Daemon CPU with the app stopped 34% to 32% of a core. On the idle robot: voice effect 2.36 ms to 1.21 ms per packet, a new HTTP client 28.5 ms to 0.18 ms. Tests: 2711 passed, 31 skipped against SDK 1.16.0, with new tests for the busy-move retry, the doubtful-action rule, the inline interrupt, the motion loop, the refused spoken password, whole-file writes and the health count. 1.50.0 installed with the app stopped; the status helper reports matching sources and wheel. No conversation has run on it.",
+      "next": "Run the verification when the owner asks. Decide whether the settings page should accept a tailnet address. The deferred audit items are listed in D-066."
+    },
+    {
       "id": "LIVE-1491-PLAYOUT",
       "behavior": "Reachy's Live voice plays without holes or restarts while the robot is busy. Speech starts with a 160 ms cushion, late speech is played late, and each conversation logs audio health counts.",
       "verification": "On the Wireless robot: hold a conversation of several minutes with the camera on, then read the session's `Live audio health` line and count `Live speaker queue full` lines. Expect no clears, and compare the late and starved counts with what was heard.",
       "state": "implemented-unverified",
-      "evidence": "Robot log, 2026-12-31, read only: seven `Live speaker queue full` clears in seven days, six in one three-minute conversation at load average 5. Lab, 2026-12-31: scripts/playout_lab.py with the real playback code and a copy of the SDK speaker pipeline; before and after figures are in D-065. tests/test_live_playback.py and tests/test_live_handler.py cover the cushion, the single-frame hand-over, the late-speech limit and the health line. The same lab on the idle robot, 2026-12-31: the 1.49.0 code lost 9.3 of 15 s with a slow loop, the 1.49.1 code had no hole in three profiles. Installed 2026-12-31 with the app stopped. No conversation has run on it yet.",
-      "next": "After a real conversation, read the `Live audio health` line and set the cushion from it."
+      "evidence": "Robot log, 2026-12-31, read only: seven `Live speaker queue full` clears in seven days, six in one three-minute conversation at load average 5. Lab, 2026-12-31: scripts/playout_lab.py with the real playback code and a copy of the SDK speaker pipeline; before and after figures are in D-065. tests/test_live_playback.py and tests/test_live_handler.py cover the cushion, the single-frame hand-over, the late-speech limit and the health line. The same lab on the idle robot, 2026-12-31: the 1.49.0 code lost 9.3 of 15 s with a slow loop, the 1.49.1 code had no hole in three profiles. Installed 2026-12-31 with the app stopped. No conversation has run on it yet. First conversation on the robot, 2026-12-31, 190 s on 1.49.1 with daemon 1.16.0: 3,588 packets, 9 later than 60 ms, none later than 120 ms, worst gap 91 ms, no clear, no drop. The owner has not said how it sounded. The `starved` count of that line included the quiet between replies; 1.50.0 corrects it.",
+      "next": "Ask the owner how the 2026-12-31 conversation sounded. After a conversation on 1.50.0, read the `Live audio health` line; a worst gap near 90 ms leaves room to try a smaller cushion."
     },
     {
       "id": "WIFI-1490-LEARN",
