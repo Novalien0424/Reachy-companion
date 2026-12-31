@@ -9,6 +9,11 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.50.2] — 2026-12-31 · A stop stays stopped, and the settings page over Tailscale
+
+- After 「停」 or 「安靜」 the rest of the stopped answer is no longer heard when someone speaks next. Reachy drops it until the model has gone quiet, and tells the model to leave the answer there.
+- The settings page works from a browser on a Tailscale address. `SETTINGS_ALLOW_TAILNET=false` closes it again. The daemon's own page is not changed.
+
 ## [1.50.1] — 2026-12-31 · Review fixes
 
 - An interrupted action stays in doubt for the whole request that hears about it; asking again afterwards runs it.

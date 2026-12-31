@@ -702,3 +702,92 @@ async def test_an_operator_interrupt_on_the_loop_runs_before_what_follows(live_c
     await h.say("晚餐好了")
     await asyncio.sleep(0)
     assert h._may_speak()
+
+
+_VOICE = (np.sin(np.arange(480) / 5) * 8000).astype("<i2").tobytes()
+_QUIET = bytes(960)
+
+
+def _stream(h, clock, packet: bytes, count: int) -> int:
+    """Deliver model audio at speaking pace and return how many packets reached the player."""
+    before = h.player.feed.call_count
+    for _ in range(count):
+        clock.now += 0.02
+        h._audio(packet)
+    return h.player.feed.call_count - before
+
+
+@pytest.mark.asyncio
+async def test_the_rest_of_a_stopped_answer_never_reaches_the_speaker(live_conversation):
+    """A stop holds until the model goes quiet, whatever reopens the reply window meanwhile."""
+    h, clock, caption = live_conversation
+    await h.set_conversation_mode("solo")
+    await caption("跟我說個故事")
+    assert _stream(h, clock, _VOICE, 50) == 50
+
+    h._apply_stop("停")
+    await asyncio.sleep(0)
+    sent = [call.args[0] for call in h.peer.send.await_args_list]
+    assert [event["content"] for event in sent if event["type"] == "session.instructions.append"][-1] == live._STOP_NOTE
+
+    # The model keeps streaming the same answer. A cough reopens the Solo window.
+    h.on_local_speech(True)
+    h.on_local_speech(False)
+    assert h._may_speak()
+    assert _stream(h, clock, _VOICE, 100) == 0
+    # A breath between two sentences is not the end of the answer.
+    assert _stream(h, clock, _QUIET, 15) == 0
+    assert _stream(h, clock, _VOICE, 50) == 0
+
+    # The model stops. What it says after that is a new answer.
+    _stream(h, clock, _QUIET, 40)
+    h.on_local_speech(True)
+    h.on_local_speech(False)
+    assert _stream(h, clock, _VOICE, 10) == 10
+
+
+@pytest.mark.asyncio
+async def test_a_stop_with_nothing_being_said_tells_the_model_nothing(live_conversation):
+    """Stopping music while Reachy is silent adds no note to the conversation."""
+    h, clock, _ = live_conversation
+    _stream(h, clock, _QUIET, 100)
+
+    h._apply_stop("停")
+    await asyncio.sleep(0)
+
+    assert not any(call.args[0]["type"] == "session.instructions.append" for call in h.peer.send.await_args_list)
+    # And the next answer is whole: the quiet stream ends the hold at once.
+    _stream(h, clock, _QUIET, 40)
+    h._permit_reply()
+    assert _stream(h, clock, _VOICE, 10) == 10
+
+
+@pytest.mark.asyncio
+async def test_packets_that_stop_coming_also_end_the_hold(live_conversation):
+    """A stream that pauses altogether counts as the model going quiet."""
+    h, clock, _ = live_conversation
+    h._permit_reply()
+    _stream(h, clock, _VOICE, 20)
+    h._apply_stop("停")
+    assert _stream(h, clock, _VOICE, 5) == 0
+
+    clock.now += 1.0
+    h._permit_reply()
+
+    assert _stream(h, clock, _VOICE, 5) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_never_goes_quiet_is_heard_again_after_the_limit(live_conversation, caplog):
+    """The hold cannot leave Reachy mute for the rest of the visit."""
+    h, clock, _ = live_conversation
+    h._permit_reply()
+    _stream(h, clock, _VOICE, 20)
+    h._apply_stop("停")
+    h._permit_reply = lambda: None  # the window is the gate's business, not this test's
+    h._reply_until = clock.now + 600
+
+    assert _stream(h, clock, _VOICE, 990) == 0
+    with caplog.at_level("WARNING"):
+        assert _stream(h, clock, _VOICE, 20) > 0
+    assert "after a stop" in caplog.text

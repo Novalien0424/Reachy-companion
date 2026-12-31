@@ -14,7 +14,7 @@ from collections.abc import Callable, Awaitable
 from fastapi import FastAPI, Request, Response
 
 from reachy_mini import ReachyMini, ReachyMiniApp
-from reachy_companion import app_lifecycle
+from reachy_companion import tailnet, app_lifecycle
 from reachy_companion.utils import (
     parse_args,
     setup_logger,
@@ -625,6 +625,8 @@ class ReachyCompanion(ReachyMiniApp):  # type: ignore[misc]
         from reachy_companion.config import resolve_instance_path
 
         instance_path = str(resolve_instance_path(self._get_instance_path().parent))
+        if env_bool("SETTINGS_ALLOW_TAILNET", True):
+            tailnet.admit_tailnet_origins()
         run(
             args,
             robot=reachy_mini,

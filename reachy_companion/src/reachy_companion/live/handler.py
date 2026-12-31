@@ -19,7 +19,7 @@ from reachy_companion.hanova import tv_session, audio_drain, music_hooks
 from reachy_companion.streaming import wait_for_item, audio_to_int16
 from reachy_companion.record_mode import clear_record_log, record_room_transcript
 from reachy_companion.live.behavior import LiveActionGuard, camera_policy, build_instructions, conversation_policy
-from reachy_companion.live.playback import MAX_QUEUE, LivePlayback
+from reachy_companion.live.playback import MAX_QUEUE, LivePlayback, packet_voice
 from reachy_companion.sleep_summary import record_transcript, write_sleep_summaries
 from reachy_companion.audio.envparse import env_bool
 from reachy_companion.live.transport import FPS, RATE, MODEL, WIDTH, HEIGHT, LivePeer
@@ -42,6 +42,11 @@ VOICES = (
 VIDEO_SECONDS = 120
 _FIRST_REPLY_SECONDS = 7.0
 _CONNECT_SECONDS = 30.0
+# After a stop, the rest of the stopped answer keeps arriving at speaking pace.
+# It is dropped until the model has been quiet this long, or for at most the cap.
+_STOP_QUIET_SECONDS = 0.6
+_STOP_DISCARD_CAP_SECONDS = 20.0
+_STOP_NOTE = "使用者剛才叫你停。現在這段回答到此為止：不要接著講完，也不要之後補講或重複。安靜地等對方再開口。"
 _CONTINUATION_SECONDS = 1.8
 _SLEEP_FIRST_AUDIO_S = 4.0
 _SLEEP_FAREWELL_WAIT_S = 10.0
@@ -138,6 +143,9 @@ class LiveHandler(ConversationHandler):
         self._sleep_farewell_started_at: float | None = None
         self._sleep_farewell_closed = False
         self._stop_playback: asyncio.Task[None] | None = None
+        self._stop_note: asyncio.Task[None] | None = None
+        self._discard_since = self._discard_quiet = 0.0
+        self._model_voice_at = self._model_audio_at = 0.0
         self._sent_audio = 0
         self._received_audio = 0
         self._last_usage = 0
@@ -321,6 +329,8 @@ class LiveHandler(ConversationHandler):
         if self.deps.sleep_requested:
             if self.tools and self.tools.farewell_requested and self._sleep_farewell_started_at is None:
                 self._interrupt()
+                # The goodbye follows a tool call, so the stopped answer is over.
+                self._discard_since = self._discard_quiet = 0.0
                 self._sleep_farewell_started_at = self.player.last_voiced if self.player.speaking else time.monotonic()
             return
         self._reply_turn = self.guard.turn_number
@@ -360,9 +370,34 @@ class LiveHandler(ConversationHandler):
         """Respect continuing speech while the rest of the captions catch up."""
         return self._local_speaking and self.guard.speech_only and not self.player.speaking
 
+    def _stopped_answer_goes_on(self, now: float, voiced: bool, seconds: float, since_last: float) -> bool:
+        """Whether this packet still belongs to an answer the caller stopped.
+
+        Live has no event that cancels speech or marks where an answer ends,
+        and its packets carry no answer identity. The model going quiet is the
+        only boundary there is.
+        """
+        if not self._discard_since:
+            return False
+        self._discard_quiet = 0.0 if voiced else self._discard_quiet + seconds
+        quiet = max(self._discard_quiet, since_last)
+        if quiet < _STOP_QUIET_SECONDS and now - self._discard_since < _STOP_DISCARD_CAP_SECONDS:
+            return True
+        if quiet < _STOP_QUIET_SECONDS:
+            logger.warning("Live kept speaking %d s after a stop; playing again", _STOP_DISCARD_CAP_SECONDS)
+        self._discard_since = self._discard_quiet = 0.0
+        return False
+
     def _audio(self, data: bytes) -> None:
         if self._is_connected():
             self._received_audio += 1
+            now = time.monotonic()
+            voiced, seconds = packet_voice(data)
+            since_last, self._model_audio_at = now - self._model_audio_at, now
+            if voiced:
+                self._model_voice_at = now
+            if self._stopped_answer_goes_on(now, voiced, seconds, since_last):
+                return
             if self._may_speak():
                 already_speaking = self.player.speaking
                 if self._wait_for_caller():
@@ -455,8 +490,15 @@ class LiveHandler(ConversationHandler):
         self._apply_stop(self.guard.request)
 
     def _apply_stop(self, request: str) -> None:
+        now = time.monotonic()
+        answering = self.player.speaking or now - self._model_voice_at < 1.0
         self._reply_until = self._greeting_until = self._conversation_until = 0.0
         self.player.reset()
+        # The rest of the answer is still on its way. Without this, the next
+        # voice edge or named request would let it out of the speaker.
+        self._discard_since, self._discard_quiet = now, 0.0
+        if answering and self._is_connected() and (not self._stop_note or self._stop_note.done()):
+            self._stop_note = asyncio.create_task(self._tell_model_to_stop())
         if re.search(r"安靜|閉嘴|說話|说话|talking|quiet|shut up", request, re.I):
             return
         if self.tools:
@@ -468,6 +510,13 @@ class LiveHandler(ConversationHandler):
         if explicit or (not cancel_job and (tv_session.active() or PLAYER.current() is not None)):
             if not self._stop_playback or self._stop_playback.done():
                 self._stop_playback = asyncio.create_task(self._stop_media())
+
+    async def _tell_model_to_stop(self) -> None:
+        """Ask the model to drop the answer too: an appended instruction can interrupt its speech."""
+        try:
+            await self._append(_STOP_NOTE)
+        except Exception as exc:
+            logger.warning("Live stop note failed (%s)", type(exc).__name__)
 
     def on_local_speech(self, speaking: bool) -> None:
         """Keep antenna latency independent of ASR and cloud round trips."""
@@ -761,6 +810,8 @@ class LiveHandler(ConversationHandler):
         self._texts.clear()
         self._latest.clear()
         self._sent_audio = self._received_audio = 0
+        self._discard_since = self._discard_quiet = 0.0
+        self._model_voice_at = self._model_audio_at = 0.0
         self._last_usage = 0
         self._voice_final = False
         peer = self.peer = LivePeer(self._audio)
@@ -853,6 +904,9 @@ class LiveHandler(ConversationHandler):
             await tools.shutdown()
             if self._stop_playback:
                 await asyncio.gather(self._stop_playback, return_exceptions=True)
+            if self._stop_note:
+                await asyncio.gather(self._stop_note, return_exceptions=True)
+                self._stop_note = None
                 self._stop_playback = None
             self.player.reset()
             if not self._voice_final:

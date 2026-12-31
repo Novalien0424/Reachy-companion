@@ -3577,7 +3577,7 @@ Rollback. Set `LIVE_PLAYOUT_CUSHION_MS=0` for immediate playback, or reinstall t
 
 - A move is refused while another client's move runs. `app_lifecycle.run_move` waits and retries for up to 8 s; for the sleep pose it also sends `StopMoveCmd`. The SDK floor is `reachy-mini>=1.16.0`.
 - A stopped app leaves the robot awake with motors on. `device_check.sh` requests the sleep pose after its stop. The app's own sleep is unchanged.
-- Not acted on: the settings page and `/rpc` now refuse a browser that comes in by a tailnet address or a host name other than `.local`. The LAN address, `.local` and the SSH tunnel work. Admitting the tailnet range is the operator's security decision.
+- Not acted on: the settings page and `/rpc` now refuse a browser that comes in by a tailnet address or a host name other than `.local`. The LAN address, `.local` and the SSH tunnel work. Admitting the tailnet range is the operator's security decision. (Allowed the same day, see D-067.)
 
 **Audit.** Two read-only reviews of the app, one for performance and one for defects, plus a source review of the SDK change. Fixed in 1.50.0:
 
@@ -3598,7 +3598,7 @@ Rollback. Set `LIVE_PLAYOUT_CUSHION_MS=0` for immediate playback, or reinstall t
 
 Not changed, with the reason:
 
-- A local stop is not sent to the server, so the rest of a stopped answer can still arrive and play at the next voice edge. A latch that drops audio until the server goes quiet could also drop the start of the next reply; it needs a test on the robot.
+- A local stop is not sent to the server, so the rest of a stopped answer can still arrive and play at the next voice edge. A latch that drops audio until the server goes quiet could also drop the start of the next reply; it needs a test on the robot. (Fixed in 1.50.2, see D-067.)
 - A spoken report (Wi-Fi result, media finished) can be lost in Group mode when someone speaks before its first word.
 - Nothing but ICE ends a session whose media path is dead.
 - Each Live session leaves six descriptors and about 0.5 MB behind (measured on macOS). Each wake is a new process.
@@ -3613,3 +3613,24 @@ Not changed, with the reason:
 **1.50.1, same day.** A second review read the 1.50.0 change set and found no blocking defect and four small ones, fixed here. The doubt about an interrupted action was used up by the first refusal, so the backend could retry it by itself in the same request; it now lasts for that request. A `.bad` copy survived a forget or a clear; both erase it now. A store with bytes that are not UTF-8 was not set aside; it is. The SDK's sleep sound could play twice when another move was in the way; the stop request now goes out before the first try. Whole-file writes use a file name of their own, and a connect that runs out of time says so. 2715 passed, 31 skipped. Installed with the app stopped: wheel SHA-256 `31949004247d36981c5cf19b5e9ca0705d920ae057ade42696d639234d9f8f9d`, the 1.50.0 wheel and the instance backup in `~/.local/state/reachy-companion/release-1501/`. The review also confirmed that the new tests fail without their fixes. Left as it is: two writers of `.env` at once can still lose one of the two changes.
 
 **Not verified.** No conversation has run on 1.50.0 or 1.50.1. The busy-move retry, the new barge-in flush of 1.16.0 and the tracking hand-back have not been seen on the robot.
+
+## D-067 — A stop holds until the model goes quiet; the settings page admits tailnet browsers (1.50.2, 2026-12-31)
+
+**The owner's words, 2026-12-31.** About the 13:05 conversation of D-066: "yes I touched it, sounded fine, fix the local stop issue too". About the settings page: "tailscale Ip is allowed". So the antenna touch that started that conversation was the owner's, and the first conversation on 1.49.1 with daemon 1.16.0 sounded fine to them.
+
+**The stop defect.** A spoken stop cleared the speaker and closed the reply windows, and nothing else. Live kept streaming the same answer. Its packets carry no answer identity, so the next voice edge in Solo, or the next named request in Group, opened a window and the tail of the stopped answer came out of the speaker.
+
+**What Live offers,** read from OpenAI's Live guides on 2026-12-31 (WebRTC, Live conversations, server controls): no client event cancels or clears speech in progress, and no server event marks the start or the end of a spoken answer. The guides tell the client to drop the output itself, and say that `session.instructions.append` "can interrupt speech in progress". The Realtime API's cancel and truncate events are not listed for Live and were not tried.
+
+**Decision.**
+- `_apply_stop` starts a hold. While it lasts, every packet from the model is dropped before the reply gate. The hold ends when the model has been quiet for 0.6 s, counted both ways: silent packets adding up, or no packet arriving. It also ends after 20 s whatever happens, with a warning in the log, so a stream that never pauses cannot leave Reachy mute.
+- If Reachy was speaking, or the model's last sound was under a second ago, the app also appends one instruction telling the model that it was told to stop, to leave that answer there and not to repeat it. A stop with nothing being said, such as stopping music, sends nothing.
+- The sleep goodbye clears the hold, since it follows a tool call.
+
+**Limits.** A pause longer than 0.6 s inside the stopped answer ends the hold; what follows then plays only if a reply window is open. The first 0.6 s of quiet after a stop is spent by the hold, so an answer that starts sooner than that after a stop would lose its beginning. In the 13:05 log the first sound came 1 s or more after the request. Whether the appended instruction cuts the model's speech short has not been observed on a live session. The operator's interrupt and the microphone mute do not start a hold.
+
+**The settings page.** SDK 1.16 refuses a state-changing request or a `/rpc` socket from a page whose origin is not the robot's LAN address, a `.local` name or loopback. The rule is one function, `is_trusted_origin`, shared by the guard and the `/rpc` server. `reachy_companion/tailnet.py` wraps it at app start so that an `http` or `https` origin on an address in the carrier-grade NAT range, which Tailscale assigns from, also passes. Only the app process changes: the daemon's page and API keep the SDK's rule. Host names stay refused, a MagicDNS name included, because the SDK's Host check comes first. If a later SDK moves the function, nothing is widened and a warning is logged. `SETTINGS_ALLOW_TAILNET=false` turns it off. The page has no login, so every device on the tailnet can change settings; starting the camera from the page still needs loopback or the camera code.
+
+**Evidence, offline.** `tests/test_live_handler.py`: the tail of a stopped answer never reaches the player across a reopened window and a short breath, the next answer plays whole, a stop in silence sends no instruction, a stream that stops also ends the hold, and the 20 s limit. Two of these fail with the hold disabled. `tests/test_tailnet.py` runs the SDK's real guard and `/rpc` server: a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Full suite 2730 passed, 31 skipped; ruff and mypy clean.
+
+**Not verified.** Nothing here has run on the robot: no spoken stop, and no browser over the tailnet.

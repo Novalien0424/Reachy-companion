@@ -112,6 +112,14 @@ class PlaybackHealth:
         )
 
 
+def packet_voice(data: bytes) -> tuple[bool, float]:
+    """Return whether a PCM16 packet from the model carries sound, and how long it lasts."""
+    if not data or len(data) % 2:
+        return False, 0.0
+    pcm = np.frombuffer(data, dtype="<i2")
+    return bool(pcm.max() > _IDLE_PEAK or pcm.min() < -_IDLE_PEAK), pcm.size / _SOURCE_RATE
+
+
 class LivePlayback:
     """Play model PCM through the voice effects and track speaker activity.
 
