@@ -5,10 +5,11 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.50.2 in the tree, not installed, 2026-12-31.** A spoken stop now holds:
+**1.50.2 installed, no conversation on it yet, 2026-12-31.** A spoken stop now holds:
 the rest of the stopped answer is dropped until the model goes quiet, and the
 model is told to leave it. The settings page accepts a browser on a Tailscale
-address, by the owner's word. Offline evidence only. See D-067,
+address, by the owner's word. Offline evidence only; the owner accepted
+the limits of the stop hold. See D-067,
 `LIVE-1502-STOP-HOLD` and `SETTINGS-1502-TAILNET`.
 
 **1.50.1 installed on daemon 1.16.0, no conversation on it yet, 2026-12-31.** The daemon went from

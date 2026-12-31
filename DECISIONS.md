@@ -3633,4 +3633,8 @@ Not changed, with the reason:
 
 **Evidence, offline.** `tests/test_live_handler.py`: the tail of a stopped answer never reaches the player across a reopened window and a short breath, the next answer plays whole, a stop in silence sends no instruction, a stream that stops also ends the hold, and the 20 s limit. Two of these fail with the hold disabled. `tests/test_tailnet.py` runs the SDK's real guard and `/rpc` server: a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Full suite 2730 passed, 31 skipped; ruff and mypy clean.
 
-**Not verified.** Nothing here has run on the robot: no spoken stop, and no browser over the tailnet.
+**The owner on the limits, 2026-12-31:** "yes, install it. When a person say Reachy stop yes it should stop talking. The limit is accepted".
+
+**Installed Companion 1.50.2 on Wireless, 2026-12-31,** with the app stopped before and after. Wheel SHA-256 `7e9dacf8b243be6da18b278bd420f6abcb69e4586185ae0a096a80460b0d915c`. Only the app package changed. The 1.50.1 wheel and a fresh private instance backup, 13 files and no difference from the live instance, are in `~/.local/state/reachy-companion/release-1502/`. On the robot's SDK 1.16.0 the installed package wraps the origin rule: a tailnet origin is refused before and accepted after. The status helper reports matching sources and wheel. The owner asked during the install for the app to stay stopped and the robot not to be woken, it being midnight; nothing was started, moved or played. Motors disabled.
+
+**Not verified.** No conversation has run on 1.50.2: no spoken stop, and no browser over the tailnet.

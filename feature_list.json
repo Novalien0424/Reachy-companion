@@ -5,7 +5,7 @@
       "behavior": "After a spoken stop Reachy stays quiet: the rest of the stopped answer is not heard when someone speaks next, and the next answer is whole.",
       "verification": "On the Wireless robot in Solo: ask for a long story, say 「停」 in the middle, wait two seconds, then ask something else. The story must not resume and the new answer must start at its first word. Repeat in Group with the name.",
       "state": "implemented-unverified",
-      "evidence": "Offline, 2026-12-31: tests/test_live_handler.py covers the dropped tail across a reopened window, a short breath inside the answer, the whole next answer, a stop in silence, a stream that stops and the 20 s limit; two fail with the hold disabled. Suite 2730 passed. Not run on the robot.",
+      "evidence": "Offline, 2026-12-31: tests/test_live_handler.py covers the dropped tail across a reopened window, a short breath inside the answer, the whole next answer, a stop in silence, a stream that stops and the 20 s limit; two fail with the hold disabled. Suite 2730 passed. Installed 2026-12-31 with the app stopped. The owner accepted the limits in D-067. No spoken stop has been tried.",
       "next": "Run the verification when the owner asks. Note whether the model stops by itself after the appended instruction."
     },
     {
@@ -13,7 +13,7 @@
       "behavior": "The settings page can be used from a browser on a Tailscale address. SETTINGS_ALLOW_TAILNET=false closes it. The daemon's page keeps the SDK rule.",
       "verification": "From a device on the tailnet, open the settings page by the robot's tailnet address with the app running, change the conversation mode and see it change.",
       "state": "implemented-unverified",
-      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Not opened in a browser.",
+      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Installed 2026-12-31: on the robot's SDK the installed package turns a tailnet origin from refused to accepted. Not opened in a browser.",
       "next": "Run the verification when the owner asks."
     },
     {

@@ -1,4 +1,4 @@
-# Session handoff — 2026-12-31 (1.50.2 in the tree, robot still on 1.50.1)
+# Session handoff — 2026-12-31 (1.50.2 installed)
 
 The owner answered the open questions: they touched the antenna at 13:05, that
 conversation "sounded fine", and a Tailscale address is allowed on the
@@ -6,9 +6,11 @@ settings page. They asked for the stop defect to be fixed. 1.50.2 has both
 changes; D-067 has the design, what OpenAI's Live guides offer, and the
 limits.
 
-1.50.2 is not installed. The robot is on 1.50.1, asleep, no app running.
-Next, on the owner's word: install 1.50.2, then `LIVE-1502-STOP-HOLD` and
-`SETTINGS-1502-TAILNET`. Nothing in 1.50.2 has run on the robot.
+1.50.2 is installed, with the app stopped before and after. The owner asked
+at midnight for the app to stay stopped and the robot not to be woken: it is
+asleep, motors disabled, nothing was started. Next, on the owner's word:
+`LIVE-1502-STOP-HOLD` and `SETTINGS-1502-TAILNET`. No conversation has run on
+1.50.2. The owner accepted the limits of the stop hold.
 
 # Session handoff — 2026-12-31 (daemon 1.16.0, app 1.50.1 installed)
 
