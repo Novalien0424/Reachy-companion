@@ -27,6 +27,7 @@ from reachy_companion import wifi_profiles
 from reachy_companion.hanova import settings
 from reachy_companion.memory import list_memory_facts
 from reachy_companion.toolboxes import CORE_TOOL_NAMES
+from reachy_companion.live.stills import shrink_jpeg
 from reachy_companion.live.behavior import backend_instructions
 from reachy_companion.live.media_work import CONTROL_SPEC, MediaWork, media_request
 from reachy_companion.tools.core_tools import Tool, ToolDependencies, get_tools
@@ -64,6 +65,8 @@ _WIFI_RETRY_S = 90.0
 _STILL_DENIAL = re.compile(r"不要|別拍|別看|不用拍|不用看|停止|\b(?:don't|do not|stop|never)\b", re.IGNORECASE)
 _MAX_STILL_AGE_S = 15.0
 _MAX_IMAGE_BASE64 = 2_000_000
+# Room an event needs around its picture or its tool output: type, ids, JSON quoting.
+_EVENT_ENVELOPE_BYTES = 1024
 _RECALL_SPEC = {
     "type": "function",
     "name": "recall",
@@ -130,6 +133,7 @@ class _Response:
     calls: list[dict[str, Any]] = field(default_factory=list)
     started_actions: set[tuple[str, str]] = field(default_factory=set)
     reporting: tuple[str, str] | None = None
+    answered: set[str] = field(default_factory=set)
     created: bool = False
     complete: bool = False
     continuing: bool = False
@@ -149,6 +153,7 @@ class LiveDelegation:
         claim: Callable[[], bool] | None = None,
         request: Callable[[], str] | None = None,
         permit_reply: Callable[[], None] | None = None,
+        event_limit: Callable[[], int] | None = None,
     ) -> None:
         """Bind dependencies and turn-policy callbacks for one session."""
         self._deps = deps
@@ -159,6 +164,7 @@ class LiveDelegation:
         self._claim = claim
         self._request = request
         self._permit_reply = permit_reply
+        self._event_limit = event_limit
         self.media = MediaWork(self._announce, self._can_report)
         self._session_id: str | None = None
         self._active: _Response | None = None
@@ -686,6 +692,50 @@ class LiveDelegation:
         self._commands[event_id] = active.delegation_id
         await self._send({**event, "event_id": event_id})
 
+    def _room(self) -> int:
+        """Bytes one event may carry besides its envelope. 0 when the channel names no limit."""
+        limit = self._event_limit() if self._event_limit is not None else 0
+        return max(limit - _EVENT_ENVELOPE_BYTES, 1) if limit > 0 else 0
+
+    async def _fit_image(self, image: str) -> str | None:
+        """Return the still as it can travel on the data channel, or None when it cannot."""
+        room = self._room()
+        if not room or len(image) <= room:
+            return image
+        # Base64 carries three bytes in four characters.
+        small = await asyncio.to_thread(shrink_jpeg, base64.b64decode(image), room * 3 // 4 - 3)
+        return base64.b64encode(small).decode("ascii") if small else None
+
+    async def _report_undelivered(self, active: _Response) -> bool:
+        """Tell the backend that a result did not arrive, so the request is not left waiting."""
+        try:
+            for call in active.calls:
+                call_id = call.get("call_id")
+                if not isinstance(call_id, str) or call_id in active.answered:
+                    continue
+                await self._command(
+                    active,
+                    {
+                        "type": "response.item.create",
+                        "item": {
+                            "type": "function_call_output",
+                            "call_id": call_id,
+                            "output": json.dumps(
+                                {"error": "The result could not be delivered. Say so briefly; do not guess it."}
+                            ),
+                        },
+                    },
+                )
+                active.answered.add(call_id)
+            active.continuing = True
+            if active.authorized and self._permit_reply is not None:
+                self._permit_reply()
+            await self._command(active, {"type": "response.create"})
+        except Exception:
+            return False
+        logger.info("Live tool continuation sent after an undelivered result")
+        return True
+
     async def _run_batch(self, active: _Response) -> None:
         try:
             async with self._execution_lock:
@@ -719,6 +769,12 @@ class LiveDelegation:
                             None,
                         )
                     if image is not None:
+                        image = await self._fit_image(image)
+                        if not self._current(active):
+                            return
+                        if image is None:
+                            result = {"error": "The picture was taken but is too large to send. Say so briefly."}
+                    if image is not None:
                         await self._command(
                             active,
                             {
@@ -739,6 +795,11 @@ class LiveDelegation:
                         )
                     if not self._current(active):
                         return
+                    output = json.dumps(result, ensure_ascii=False)
+                    room = self._room()
+                    if room and len(output.encode()) > room:
+                        logger.warning("Live tool output of %d bytes exceeds the data channel", len(output.encode()))
+                        output = json.dumps({"error": "The result is too long to deliver. Ask for less at a time."})
                     await self._command(
                         active,
                         {
@@ -746,10 +807,11 @@ class LiveDelegation:
                             "item": {
                                 "type": "function_call_output",
                                 "call_id": call["call_id"],
-                                "output": json.dumps(result, ensure_ascii=False),
+                                "output": output,
                             },
                         },
                     )
+                    active.answered.add(call["call_id"])
                     if active.reporting is not None:
                         # The backend now knows how this call went. Only a call
                         # it never heard back from can be in doubt later.
@@ -763,7 +825,9 @@ class LiveDelegation:
                     logger.info("Live tool continuation sent")
         except asyncio.CancelledError:
             raise
-        except Exception:
-            if self._current(active):
+        except Exception as exc:
+            # A transport refusal says why in words of ours. Anything else gives its type only.
+            reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+            logger.warning("Live tool result could not be delivered; outcome may be uncertain (%s)", reason)
+            if self._current(active) and not await self._report_undelivered(active):
                 self._end_response(active)
-            logger.warning("Live tool result could not be delivered; outcome may be uncertain")

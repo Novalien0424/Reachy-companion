@@ -144,6 +144,10 @@ class LiveHandler(ConversationHandler):
         self._sleep_farewell_closed = False
         self._stop_playback: asyncio.Task[None] | None = None
         self._stop_note: asyncio.Task[None] | None = None
+        # GPT-Live chooses when to speak and when to listen; its mode policy says how (D-068).
+        # False brings back the timed reply windows that used to gate the speaker.
+        self._model_decides = env_bool("LIVE_MODEL_DECIDES_SPEECH", True)
+        self._withheld_logged_at = 0.0
         self._discard_since = self._discard_quiet = 0.0
         self._model_voice_at = self._model_audio_at = 0.0
         self._sent_audio = 0
@@ -190,6 +194,11 @@ class LiveHandler(ConversationHandler):
         if not self._is_connected() or self.peer is None:
             raise RuntimeError("Live session unavailable")
         await self.peer.send(event)
+
+    def _event_limit(self) -> int:
+        """Largest event the data channel takes, or 0 when unknown."""
+        limit = getattr(self.peer, "max_message_bytes", 0)
+        return limit if isinstance(limit, int) and not isinstance(limit, bool) else 0
 
     async def _append(self, text: str, kind: str = "instructions") -> None:
         await self._send(
@@ -359,6 +368,10 @@ class LiveHandler(ConversationHandler):
                 and not self._sleep_farewell_closed
                 and now < started + _SLEEP_FAREWELL_WAIT_S
             )
+        if self._model_decides and self.mode is not ConversationMode.RECORD:
+            # What is left in code is what the model cannot know or undo: the
+            # sleep goodbye above, a spoken stop, and the quiet of Record mode.
+            return True
         return (
             self.player.speaking
             or now < self._reply_until
@@ -368,7 +381,15 @@ class LiveHandler(ConversationHandler):
 
     def _wait_for_caller(self) -> bool:
         """Respect continuing speech while the rest of the captions catch up."""
+        if self._model_decides and self.mode is not ConversationMode.RECORD:
+            return False  # Live hears the caller and times its own turn.
         return self._local_speaking and self.guard.speech_only and not self.player.speaking
+
+    def _note_withheld(self, now: float, reason: str) -> None:
+        """Say in the log that the model spoke and was not played, at most every few seconds."""
+        if now - self._withheld_logged_at >= 5.0:
+            self._withheld_logged_at = now
+            logger.info("Live speech withheld reason=%s mode=%s", reason, self.mode.value)
 
     def _stopped_answer_goes_on(self, now: float, voiced: bool, seconds: float, since_last: float) -> bool:
         """Whether this packet still belongs to an answer the caller stopped.
@@ -397,8 +418,20 @@ class LiveHandler(ConversationHandler):
             if voiced:
                 self._model_voice_at = now
             if self._stopped_answer_goes_on(now, voiced, seconds, since_last):
+                if voiced:
+                    self._note_withheld(now, "stopped")
                 return
-            if self._may_speak():
+            if not self._may_speak():
+                if voiced:
+                    self._note_withheld(
+                        now,
+                        "sleeping"
+                        if self.deps.sleep_requested
+                        else "record"
+                        if self.mode is ConversationMode.RECORD
+                        else "no_reply_window",
+                    )
+            else:
                 already_speaking = self.player.speaking
                 if self._wait_for_caller():
                     self.player.feed(data, wait_for_pause=True)
@@ -430,7 +463,7 @@ class LiveHandler(ConversationHandler):
                         self._reply_until = now + (
                             _FIRST_REPLY_SECONDS if self.mode is ConversationMode.ONE_ON_ONE else _CONTINUATION_SECONDS
                         )
-                    elif self._conversation_until:
+                    elif self._conversation_until or self._model_decides:
                         if not already_speaking:
                             self.guard.finish_call()
                             self._mark_activity("assistant_audio_delta")
@@ -824,6 +857,7 @@ class LiveHandler(ConversationHandler):
             claim=self._claim_action,
             request=lambda: self.guard.request,
             permit_reply=self._permit_reply,
+            event_limit=self._event_limit,
         )
         token = await music_hooks.on_session_started(self.deps)
         watcher = asyncio.create_task(self._watch_tv())

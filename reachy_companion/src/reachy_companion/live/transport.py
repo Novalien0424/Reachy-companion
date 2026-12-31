@@ -1,6 +1,7 @@
 """A single GPT-Live peer. SDK media stays in LocalStream, never in a second device reader."""
 
 from __future__ import annotations
+import re
 import json
 import time
 import asyncio
@@ -20,6 +21,8 @@ OUTPUT_RATE = 24000
 # Decoded 20 ms packets allowed to wait for a busy conversation loop: 1.5 s.
 # At 20 a 0.6 s stall cost 0.2 s of speech outright.
 _MAX_PENDING_AUDIO = 75
+_DEFAULT_MESSAGE_BYTES = 65536
+_UNLIMITED_MESSAGE_BYTES = 16 * 1024 * 1024
 
 # No live sources here. Camera is idle until the app explicitly feeds a frame.
 _PIPELINE = """
@@ -72,6 +75,8 @@ class LivePeer:
         self.audio_dropped = 0
         self._audio_pending = 0
         self._rx: Any = None
+        # Largest event the other end takes on the data channel. 0 until the answer is read.
+        self.max_message_bytes = 0
 
     def _post(self, event: dict[str, Any]) -> None:
         if not self.closed and not self.loop.is_closed():
@@ -209,6 +214,20 @@ class LivePeer:
             raise RuntimeError("Invalid Live SDP")
         answer = self.rtc.WebRTCSessionDescription.new(self.rtc.WebRTCSDPType.ANSWER, msg)
         self._command("set-remote-description", answer)
+        self.max_message_bytes, source = self._message_limit(sdp)
+        logger.info("Live data channel limit bytes=%d source=%s", self.max_message_bytes, source)
+
+    def _message_limit(self, sdp: str) -> tuple[int, str]:
+        """Read the event size the server accepts. An answer that names none means 64 KiB (RFC 8841)."""
+        with contextlib.suppress(Exception):
+            agreed = self.peer.get_property("sctp-transport").get_property("max-message-size")
+            if isinstance(agreed, int) and not isinstance(agreed, bool) and agreed > 0:
+                return agreed, "transport"
+        named = re.search(r"^a=max-message-size:(\d+)\s*$", sdp, re.M)
+        if named is None:
+            return _DEFAULT_MESSAGE_BYTES, "default"
+        # Zero means any size. Stay within what a still can need.
+        return int(named.group(1)) or _UNLIMITED_MESSAGE_BYTES, "answer"
 
     async def connect(self, key: str, session: dict[str, Any]) -> None:
         """Exchange SDP exactly once. Never include the offer or backend payload in logs."""
@@ -225,7 +244,18 @@ class LivePeer:
 
     async def send(self, event: dict[str, Any]) -> None:
         """Send an ordered event. Fail visibly on data-channel rejection."""
-        if self.closed or not self.channel or not self.channel.send_string_full(json.dumps(event, ensure_ascii=False)):
+        if self.closed or not self.channel:
+            raise RuntimeError("Live data channel unavailable")
+        text = json.dumps(event, ensure_ascii=False)
+        try:
+            sent = self.channel.send_string_full(text)
+        except Exception as exc:
+            # The size and the limit are the whole story when a still is refused.
+            raise RuntimeError(
+                f"Live data channel refused an event of {len(text.encode())} bytes, "
+                f"limit {self.max_message_bytes} ({type(exc).__name__})"
+            ) from None
+        if not sent:
             raise RuntimeError("Live data channel unavailable")
 
     def _push(self, src: Any, data: bytes, duration: int) -> None:

@@ -760,3 +760,112 @@ async def test_a_doubt_holds_for_the_request_that_heard_it_and_ends_with_the_nex
     await fx.done("d3", "r3")
     assert len(tool.calls) == 2 and fx.outputs()[-1] == {"ok": True}
     await fx.bridge.shutdown()
+
+
+async def _ask_for_a_photo(fixture, monkeypatch):
+    """Drive one caller request for a still through the bridge."""
+    await fixture.bridge.handle({"type": "session.input_transcript.delta", "delta": "幫我拍一張照"})
+    await fixture.start()
+    await fixture.call("camera")
+    await fixture.done()
+    for _ in range(40):
+        if not fixture.bridge.busy and fixture.outputs():
+            break
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_still_larger_than_the_channel_is_reduced_before_it_is_sent(monkeypatch):
+    """The data channel refuses a large event, so the picture is fitted to it first."""
+    big = b"\xff\xd8" + b"a" * 90_000 + b"\xff\xd9"
+    small = b"\xff\xd8small\xff\xd9"
+    asked = []
+
+    def shrink(jpeg, max_bytes):
+        asked.append((jpeg, max_bytes))
+        return small
+
+    monkeypatch.setattr(delegation, "shrink_jpeg", shrink)
+    fixture = Fixture(monkeypatch, FakeTool("camera", result={"b64_im": base64.b64encode(big).decode()}), camera_enabled=True)
+    fixture.bridge._event_limit = lambda: 65536
+    await _ask_for_a_photo(fixture, monkeypatch)
+
+    images = [e["item"] for e in fixture.events if e.get("item", {}).get("type") == "message"]
+    assert images[0]["content"][0]["image_url"] == "data:image/jpeg;base64," + base64.b64encode(small).decode()
+    assert asked[0][0] == big and asked[0][1] * 4 // 3 + 1024 < 65536
+    assert fixture.outputs() == [{"image_attached": True}]
+    assert all(len(json.dumps(event)) < 65536 for event in fixture.events)
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_still_that_cannot_be_reduced_is_reported_and_not_sent(monkeypatch):
+    """The backend hears that no picture came; nothing oversized goes out."""
+    big = b"\xff\xd8" + b"a" * 90_000 + b"\xff\xd9"
+    monkeypatch.setattr(delegation, "shrink_jpeg", lambda jpeg, max_bytes: None)
+    fixture = Fixture(monkeypatch, FakeTool("camera", result={"b64_im": base64.b64encode(big).decode()}), camera_enabled=True)
+    fixture.bridge._event_limit = lambda: 65536
+    await _ask_for_a_photo(fixture, monkeypatch)
+
+    assert not [e for e in fixture.events if e.get("item", {}).get("type") == "message"]
+    assert "too large" in fixture.outputs()[0]["error"]
+    assert fixture.events[-1]["type"] == "response.create"
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_result_is_reported_so_the_request_is_not_left_waiting(monkeypatch, caplog):
+    """Robot, 2026-12-31: a refused picture left the backend waiting and Reachy silent."""
+    jpeg = base64.b64encode(b"\xff\xd8abc\xff\xd9").decode()
+    fixture = Fixture(monkeypatch, FakeTool("camera", result={"b64_im": jpeg}), camera_enabled=True)
+    permitted = []
+    fixture.bridge._permit_reply = lambda: permitted.append(True)
+    sent = fixture.send
+
+    async def refuse_pictures(event):
+        if event.get("item", {}).get("type") == "message":
+            raise RuntimeError("Live data channel refused an event of 250000 bytes, limit 65536 (Error)")
+        await sent(event)
+
+    fixture.bridge._send = refuse_pictures
+    with caplog.at_level("WARNING"):
+        await _ask_for_a_photo(fixture, monkeypatch)
+
+    assert "refused an event of 250000 bytes, limit 65536" in caplog.text
+    assert "could not be delivered" in fixture.outputs()[0]["error"]
+    assert fixture.events[-1]["type"] == "response.create" and permitted
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_dead_channel_ends_the_request_without_a_second_failure(monkeypatch):
+    """When nothing can be sent at all, the request ends and the bridge is free again."""
+    fixture = Fixture(monkeypatch, FakeTool("head"))
+
+    async def dead(event):
+        raise RuntimeError("Live data channel unavailable")
+
+    fixture.bridge._send = dead
+    await fixture.start()
+    await fixture.call("head")
+    await fixture.done()
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+    assert not fixture.bridge.busy and fixture.events == []
+    await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_tool_output_longer_than_the_channel_is_replaced_by_a_short_error(monkeypatch):
+    """A long listing cannot take the session down either."""
+    fixture = Fixture(monkeypatch, FakeTool("head", result={"rows": "x" * 70_000}))
+    fixture.bridge._event_limit = lambda: 65536
+    await fixture.start()
+    await fixture.call("head")
+    await fixture.done()
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+    assert "too long" in fixture.outputs()[0]["error"]
+    await fixture.bridge.shutdown()

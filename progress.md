@@ -5,7 +5,15 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.50.2 installed, no conversation on it yet, 2026-12-31.** A spoken stop now holds:
+**1.51.0 in the tree, not installed, 2027-01-01.** On 1.50.2 the owner found
+Reachy going silent. The log shows a `look_around` picture refused by the Live
+data channel and the request left open. 1.51.0 fits a still to the channel and
+reports a result that cannot be sent. By the owner's rule GPT-Live now decides
+when to speak: the timed reply windows are off by default, and sleep, a spoken
+stop and Record mode still withhold speech. Offline evidence only. See D-068,
+`LIVE-1510-STILL-FIT` and `LIVE-1510-MODEL-DECIDES`.
+
+**1.50.2 installed, one visit, 2027-01-01: Reachy went silent after a look (D-068).** A spoken stop now holds:
 the rest of the stopped answer is dropped until the model goes quiet, and the
 model is told to leave it. The settings page accepts a browser on a Tailscale
 address, by the owner's word. Offline evidence only; the owner accepted

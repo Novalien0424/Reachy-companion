@@ -23,7 +23,7 @@ In Solo, try 「幫我查一下家裡的 NAS 有哪些影片，只查不播」. 
 
 For manual sharing, set `LIVE_CONTINUOUS_VIDEO=false` in the instance configuration and restart Companion. This is the default on other installs. In that configuration the operator can share for up to 120 seconds in solo mode. Switching mode, muting or disconnecting revokes the grant.
 
-Pause sharing before requesting local face identification. The face tool stays unavailable while video is streaming. A one-off request such as 「瑞奇，拍一張，看看我手上拿什麼」 can authorize a single still without starting continuous sharing. The app checks for a recent explicit camera request in the input transcript. Recognition templates stay on Reachy. Shared images can still contain faces. Live uses `store: false`. This does not change [OpenAI abuse-monitoring retention](https://developers.openai.com/api/docs/guides/your-data).
+Pause sharing before requesting local face identification. The face tool stays unavailable while video is streaming. A one-off request such as 「瑞奇，拍一張，看看我手上拿什麼」 can authorize a single still without starting continuous sharing. The app checks for a recent explicit camera request in the input transcript. Recognition templates stay on Reachy. Shared images can still contain faces. Live uses `store: false`. This does not change [OpenAI abuse-monitoring retention](https://developers.openai.com/api/docs/guides/your-data). A still travels to Live as one event on the data channel, which takes events up to an agreed size; the app re-encodes a larger still to fit, quality first, then size. The limit of each session is in the log as `Live data channel limit`.
 
 ## Conversation timing
 
@@ -33,7 +33,7 @@ Ordinary chat and questions about shared video go directly to Live. Earlier deta
 
 When Reachy is idle, say “Hey Richie” or “Hello Richie” and pause. Live picks a brief acknowledgment in its own words. If you keep talking, it should wait and answer the question. A name alone gives no permission to operate a device. A nearby voice never automatically flushes the speaker. Live can briefly pause or misjudge who spoke. In Solo it should follow your correction and continue through a bystander's aside. This uses conversational cues, with no speaker enrollment or identity guarantee.
 
-The seven-second first-answer window follows fresh input. Solo also uses local speech edges so a delayed caption need not hold up an answer. Solo allows pauses up to seven seconds during a reply, Group up to 1.8 seconds for a named question. These windows let generated audio reach the speaker without adding a timer before playback. See the [timing and interruption checks](live-tests.md).
+GPT-Live decides when to speak and when to listen. The mode tells it whom to answer: anyone in Solo, a person who names it in Group. The app plays what Live says. It withholds speech in three cases only: after a sleep request, where only the goodbye is heard; after a spoken stop, until Live has gone quiet; and in Record mode, where only a named request opens the speaker. Tools are a separate matter: being free to talk gives no permission to act. When speech is withheld the log says `Live speech withheld` with the reason. `LIVE_MODEL_DECIDES_SPEECH=false` brings back the earlier timed windows: seven seconds after fresh input for a first answer, pauses up to seven seconds in Solo and 1.8 seconds in Group. See the [timing and interruption checks](live-tests.md).
 
 In Solo, follow 「播家裡的影片」 with 「暫停」, 「繼續」 or 「下一段」. In Group, include the name each time, even during playback or a job. Clips do not advance automatically.
 

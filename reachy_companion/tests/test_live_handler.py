@@ -11,6 +11,16 @@ from reachy_companion.live import handler as live
 from reachy_companion.tools.core_tools import ToolDependencies
 
 
+@pytest.fixture(autouse=True)
+def _timed_reply_windows(monkeypatch):
+    """Pin the timed reply windows, kept behind LIVE_MODEL_DECIDES_SPEECH=false.
+
+    By default GPT-Live decides when to speak (D-068); `test_live_model_decides.py` covers that.
+    """
+    monkeypatch.setenv("LIVE_MODEL_DECIDES_SPEECH", "false")
+
+
+
 def test_camera_letterbox_and_wireless_fast_path():
     """Keep BGR order, aspect ratio, and exactly one packed frame."""
     for w, h in [(1280, 720), (640, 360), (400, 300)]:

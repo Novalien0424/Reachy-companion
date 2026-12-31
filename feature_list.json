@@ -1,6 +1,22 @@
 {
   "items": [
     {
+      "id": "LIVE-1510-STILL-FIT",
+      "behavior": "A camera still reaches GPT-Live whatever the frame size, and a result that cannot be sent is reported instead of leaving Reachy silent.",
+      "verification": "On the Wireless robot in Solo: say 「看左邊，告訴我你看到什麼」. Reachy must describe the picture and answer the next question. Read `Live data channel limit` and any `Live still reduced` line in the log.",
+      "state": "implemented-unverified",
+      "evidence": "Robot log, 2027-01-01, read only, on 1.50.2: a look_around picture was refused by the data channel and no later utterance was answered. Offline, 2027-01-01: tests/test_live_delegation.py and tests/test_live_stills.py (real GStreamer, 1280x720 frame fits 64 KiB). The channel's real limit is not yet known. Not run on the robot.",
+      "next": "Run the verification when the owner asks and record the logged limit in D-068."
+    },
+    {
+      "id": "LIVE-1510-MODEL-DECIDES",
+      "behavior": "GPT-Live decides when to speak and when to listen. The speaker is withheld only after a sleep request, after a spoken stop and in Record mode. LIVE_MODEL_DECIDES_SPEECH=false restores the timed windows.",
+      "verification": "On the Wireless robot: a Solo conversation of several minutes with pauses longer than seven seconds, a question during music, and a Group conversation where two people talk to each other. Note any answer nobody asked for and any `Live speech withheld` line.",
+      "state": "implemented-unverified",
+      "evidence": "Robot log, 2027-01-01, on 1.50.2: speech began 34 ms after a voice edge, so Live had been speaking into a closed window. Offline, 2027-01-01: tests/test_live_model_decides.py; the window tests run with the switch set. Suite 2757 passed. Not run on the robot.",
+      "next": "Run the verification when the owner asks. If the default holds up in the room, remove the window code."
+    },
+    {
       "id": "LIVE-1502-STOP-HOLD",
       "behavior": "After a spoken stop Reachy stays quiet: the rest of the stopped answer is not heard when someone speaks next, and the next answer is whole.",
       "verification": "On the Wireless robot in Solo: ask for a long story, say 「停」 in the middle, wait two seconds, then ask something else. The story must not resume and the new answer must start at its first word. Repeat in Group with the name.",

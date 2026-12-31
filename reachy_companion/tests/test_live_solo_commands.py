@@ -16,6 +16,16 @@ from reachy_companion.tools.core_tools import ToolDependencies
 from reachy_companion.tools.draw_picture import DrawPicture
 
 
+@pytest.fixture(autouse=True)
+def _timed_reply_windows(monkeypatch):
+    """Pin the timed reply windows, kept behind LIVE_MODEL_DECIDES_SPEECH=false.
+
+    By default GPT-Live decides when to speak (D-068); `test_live_model_decides.py` covers that.
+    """
+    monkeypatch.setenv("LIVE_MODEL_DECIDES_SPEECH", "false")
+
+
+
 class Session:
     """Drive handler events and capture model replies without any external I/O."""
 

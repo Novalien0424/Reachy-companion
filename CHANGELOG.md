@@ -9,6 +9,13 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.51.0] — 2027-01-01 · Reachy no longer goes silent after a look, and GPT-Live decides when to speak
+
+- Asking Reachy to look somewhere no longer leaves it silent for the rest of the visit. The picture is made small enough for the connection before it is sent.
+- When a result cannot be sent, Reachy says so and carries on instead of hanging.
+- GPT-Live decides when to speak and when to listen. The timed reply windows no longer gate the speaker; sleep, a spoken stop and Record mode still do. `LIVE_MODEL_DECIDES_SPEECH=false` brings the windows back.
+- The log says when speech was withheld and why, and how large an event the connection takes.
+
 ## [1.50.2] — 2026-12-31 · A stop stays stopped, and the settings page over Tailscale
 
 - After 「停」 or 「安靜」 the rest of the stopped answer is no longer heard when someone speaks next. Reachy drops it until the model has gone quiet, and tells the model to leave the answer there.

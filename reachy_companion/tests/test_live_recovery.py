@@ -10,6 +10,16 @@ from reachy_companion.live import control_recovery as recovery
 from reachy_companion.tools.core_tools import ToolDependencies
 
 
+@pytest.fixture(autouse=True)
+def _timed_reply_windows(monkeypatch):
+    """Pin the timed reply windows, kept behind LIVE_MODEL_DECIDES_SPEECH=false.
+
+    By default GPT-Live decides when to speak (D-068); `test_live_model_decides.py` covers that.
+    """
+    monkeypatch.setenv("LIVE_MODEL_DECIDES_SPEECH", "false")
+
+
+
 @pytest.mark.parametrize(
     "line,action",
     [
