@@ -3,6 +3,7 @@
 import os
 import shutil
 import logging
+import tempfile
 from pathlib import Path
 
 
@@ -15,15 +16,16 @@ def write_text_whole(path: Path, text: str) -> None:
     Written in place, a power cut in the middle leaves an empty or half file.
     Here the old file stays until the new one is complete on disk.
     """
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         mode = path.stat().st_mode & 0o777
     except OSError:
-        mode = None
+        mode = 0o666 & ~_umask()
+    # A name of its own: two threads saving at once must not share a scrap file.
+    descriptor, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
     try:
-        with open(tmp_path, "w", encoding="utf-8") as handle:
-            if mode is not None:
-                os.fchmod(handle.fileno(), mode)
+        with open(descriptor, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), mode)
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -33,6 +35,20 @@ def write_text_whole(path: Path, text: str) -> None:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+def drop_unreadable_copy(path: Path) -> None:
+    """Erase the kept ``<name>.bad`` copy: what a person asked to forget must not stay there."""
+    try:
+        path.with_name(path.name + ".bad").unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove the kept copy of %s: %s", path.name, exc)
 
 
 def keep_unreadable_copy(path: Path) -> None:

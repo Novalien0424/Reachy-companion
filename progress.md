@@ -5,13 +5,14 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.50.0 installed on daemon 1.16.0, no conversation on it yet, 2026-12-31.** The daemon went from
+**1.50.1 installed on daemon 1.16.0, no conversation on it yet, 2026-12-31.** The daemon went from
 1.13.0 to 1.16.0 through the robot's updater and its Bluetooth files were
 refreshed. The app waits out another client's move at sleep and wake, and
 carries the fixes from a performance and a defect audit: cheaper speech
 processing, no TLS set-up or camera still on the event loop, an action that
 ran once is no longer refused later, the operator's say works on Live, and a
-failed move no longer ends motion. See D-066 and `APP-1500-DAEMON-1160`.
+failed move no longer ends motion. 1.50.1 fixes four small defects a second
+review found in that change set. See D-066 and `APP-1500-DAEMON-1160`.
 
 **1.49.1 installed, 2026-12-31; one conversation logged, not yet judged by ear.** Live speech no longer cuts out and
 restarts when the robot is busy: it starts with a 160 ms cushion, late speech is

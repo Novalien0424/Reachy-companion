@@ -3586,7 +3586,7 @@ Rollback. Set `LIVE_PLAYOUT_CUSHION_MS=0` for immediate playback, or reinstall t
 | The voice effect's alignment search ran a matrix product for every speech packet on the event loop | `np.correlate`: same offsets in 4,000 trials. On the robot 2.36 ms to 1.21 ms per 20 ms packet |
 | Every Home Assistant and daemon media call built a TLS context on the event loop | One shared context (`http_tls.tls_context`). On the robot 28.5 ms to 0.18 ms per client |
 | A camera still was grabbed and JPEG-encoded on the event loop | `tools.camera.take_still`: a worker thread, one still at a time |
-| An action that had reported back could be refused for the rest of the visit as "may have happened" | Only a call the backend never heard back from is in doubt, and the doubt is said once |
+| An action that had reported back could be refused for the rest of the visit as "may have happened" | Only a call the backend never heard back from is in doubt. The doubt holds for the request that hears it and ends with the caller's next request |
 | The operator's `conversation.say` was silent on Live: the deferred interrupt closed the reply window it opened | The interrupt runs in order when called on the event loop |
 | One exception in the motion loop ended all motion for the visit | The failed move is dropped and the loop goes on |
 | A session that dropped mid-sentence left the antennas in the listening pose | The pose is released when a session ends |
@@ -3610,4 +3610,6 @@ Not changed, with the reason:
 
 **Installed Companion 1.50.0 on Wireless, 2026-12-31,** with the app stopped before and after. Wheel SHA-256 `1be0952e020a9ffb65daa0dd28ac52a6f09570159336012aae02caeea91b9a37`. Only the app package changed. The 1.49.1 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1500/`.
 
-**Not verified.** No conversation has run on 1.50.0. The busy-move retry, the new barge-in flush of 1.16.0 and the tracking hand-back have not been seen on the robot.
+**1.50.1, same day.** A second review read the 1.50.0 change set and found no blocking defect and four small ones, fixed here. The doubt about an interrupted action was used up by the first refusal, so the backend could retry it by itself in the same request; it now lasts for that request. A `.bad` copy survived a forget or a clear; both erase it now. A store with bytes that are not UTF-8 was not set aside; it is. The SDK's sleep sound could play twice when another move was in the way; the stop request now goes out before the first try. Whole-file writes use a file name of their own, and a connect that runs out of time says so. 2715 passed, 31 skipped. Installed with the app stopped: wheel SHA-256 `31949004247d36981c5cf19b5e9ca0705d920ae057ade42696d639234d9f8f9d`, the 1.50.0 wheel and the instance backup in `~/.local/state/reachy-companion/release-1501/`. The review also confirmed that the new tests fail without their fixes. Left as it is: two writers of `.env` at once can still lose one of the two changes.
+
+**Not verified.** No conversation has run on 1.50.0 or 1.50.1. The busy-move retry, the new barge-in flush of 1.16.0 and the tracking hand-back have not been seen on the robot.

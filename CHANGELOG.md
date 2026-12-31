@@ -9,6 +9,13 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.50.1] — 2026-12-31 · Review fixes
+
+- An interrupted action stays in doubt for the whole request that hears about it; asking again afterwards runs it.
+- Forgetting or clearing a memory, a person or a face also erases the set-aside copy of a damaged file.
+- A store damaged at the byte level is set aside too.
+- The sleep sound plays once when another app's move was in the way.
+
 ## [1.50.0] — 2026-12-31 · Daemon 1.16.0 and the audit fixes
 
 - The robot's daemon and SDK are at 1.16.0. Going to sleep and waking up wait for a move another app started instead of failing.

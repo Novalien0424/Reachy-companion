@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 
 from reachy_companion import faces, memory
-from reachy_companion.safe_write import keep_unreadable_copy
+from reachy_companion.safe_write import drop_unreadable_copy, keep_unreadable_copy
 
 
 logger = logging.getLogger(__name__)
@@ -213,6 +213,8 @@ def _read_people_file(path: Path) -> list[PersonRecord]:
     # "nobody is known" rather than raise through the greeting path.
     except (OSError, ValueError) as exc:
         logger.warning("Failed to read person store at %s: %s", path, exc)
+        if isinstance(exc, ValueError):
+            keep_unreadable_copy(path)
         return []
 
     try:
@@ -422,6 +424,7 @@ def forget_person_fact(
         )
         remaining = [item for item in records if item.id != existing.id]
         _write_people_file(path, [record, *remaining])
+        drop_unreadable_copy(path)
         return ForgetPersonFactResult(removed=removed, candidates=candidates)
 
 
@@ -464,6 +467,7 @@ def forget_person(instance_path: str | Path | None, name: str) -> PersonRecord |
             return None
 
         _write_people_file(path, [record for record in records if record.id != removed.id])
+        drop_unreadable_copy(path)
         return removed
 
 
@@ -472,3 +476,4 @@ def clear_people(instance_path: str | Path | None = None) -> None:
     path = people_path_for_instance(instance_path)
     with _STORE_LOCK:
         _write_people_file(path, [])
+        drop_unreadable_copy(path)

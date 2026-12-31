@@ -29,7 +29,7 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-from reachy_companion.safe_write import keep_unreadable_copy
+from reachy_companion.safe_write import drop_unreadable_copy, keep_unreadable_copy
 
 
 logger = logging.getLogger(__name__)
@@ -175,6 +175,8 @@ def _read_faces_file(path: Path) -> list[FaceRecord]:
     # surface as "model load failed" on a perfectly healthy recognizer.
     except (OSError, ValueError) as exc:
         logger.warning("Failed to read face store at %s: %s", path, exc)
+        if isinstance(exc, ValueError):
+            keep_unreadable_copy(path)
         return []
 
     try:
@@ -306,6 +308,7 @@ def forget_face(instance_path: str | Path | None, name: str) -> FaceRecord | Non
             return None
 
         _write_faces_file(path, [record for record in records if record.id != removed.id])
+        drop_unreadable_copy(path)
         return removed
 
 
@@ -314,3 +317,4 @@ def clear_faces(instance_path: str | Path | None = None) -> None:
     path = faces_path_for_instance(instance_path)
     with _STORE_LOCK:
         _write_faces_file(path, [])
+        drop_unreadable_copy(path)

@@ -170,6 +170,7 @@ class LiveDelegation:
         self.recovered_skip = False
         self._event_ids: set[str] = set()
         self._uncertain_actions: set[tuple[str, str]] = set()
+        self._doubt_told: dict[tuple[str, str], str] = {}
         self._tasks: dict[asyncio.Task[None], _Response] = {}
         self._execution_lock = asyncio.Lock()
         self._closed = False
@@ -607,8 +608,14 @@ class LiveDelegation:
         tracked = name != "wifi"
         active.reporting = None
         if tracked and fingerprint in self._uncertain_actions:
-            # Said once. The caller has now heard the doubt, so the next ask runs.
-            self._uncertain_actions.discard(fingerprint)
+            told_in = self._doubt_told.setdefault(fingerprint, active.delegation_id)
+            if told_in != active.delegation_id:
+                # An earlier request was told of the doubt, and the caller has
+                # asked again since. The backend retrying by itself inside that
+                # request does not count.
+                self._uncertain_actions.discard(fingerprint)
+                del self._doubt_told[fingerprint]
+        if tracked and fingerprint in self._uncertain_actions:
             return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
         # A repeated request cannot dispatch twice in a continuation.
         # A new request gets a fresh delegation.

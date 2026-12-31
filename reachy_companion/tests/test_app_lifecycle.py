@@ -379,8 +379,10 @@ def test_a_move_that_must_win_stops_the_other_move(monkeypatch: pytest.MonkeyPat
     app_lifecycle.run_move(robot, move, MagicMock(), "lie down", take_over=True)
 
     assert move.call_count == 2
-    (command,), _ = robot.client.send_command.call_args
-    assert isinstance(command, StopMoveCmd)
+    # Once before each try, the first included: the way is cleared before the
+    # SDK plays the move's sound.
+    assert robot.client.send_command.call_count == 2
+    assert all(isinstance(sent.args[0], StopMoveCmd) for sent in robot.client.send_command.call_args_list)
 
 
 def test_a_move_gives_up_when_the_other_move_never_ends(monkeypatch: pytest.MonkeyPatch) -> None:

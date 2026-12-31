@@ -731,3 +731,32 @@ async def test_an_action_survives_a_cut_closing_sentence(monkeypatch: pytest.Mon
 
     assert len(tool.calls) == 2 and fx.outputs()[1] == {"ok": True}
     await fx.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_doubt_holds_for_the_request_that_heard_it_and_ends_with_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The backend cannot use the doubt up by retrying; a new request from the caller can."""
+    tool = FakeTool("head", wait=asyncio.Event())
+    fx = Fixture(monkeypatch, tool)
+    await fx.start()
+    await fx.call("head")
+    await fx.done()
+    fx.bridge.cancel()  # cut off mid-run: whether it happened is not known
+    await asyncio.sleep(0)
+    tool.wait.set()
+
+    await fx.start("d2", "r2")
+    await fx.call("head", "c2", "d2")
+    await fx.done("d2", "r2")
+    # The backend tries again by itself in the same request.
+    await fx.response("response.created", "d2", response={"id": "r2b"})
+    await fx.call("head", "c2b", "d2")
+    await fx.done("d2", "r2b")
+    assert len(tool.calls) == 1
+    assert ["Prior execution" in output.get("error", "") for output in fx.outputs()] == [True, True]
+
+    await fx.start("d3", "r3")
+    await fx.call("head", "c3", "d3")
+    await fx.done("d3", "r3")
+    assert len(tool.calls) == 2 and fx.outputs()[-1] == {"ok": True}
+    await fx.bridge.shutdown()

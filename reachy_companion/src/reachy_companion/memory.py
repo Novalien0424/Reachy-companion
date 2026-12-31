@@ -10,7 +10,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from collections.abc import Mapping
 
-from reachy_companion.safe_write import keep_unreadable_copy
+from reachy_companion.safe_write import drop_unreadable_copy, keep_unreadable_copy
 
 
 logger = logging.getLogger(__name__)
@@ -102,8 +102,11 @@ def _read_memory_file(path: Path) -> list[MemoryFact]:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return []
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
+        # ValueError covers bytes that are not UTF-8, as in `faces.py`.
         logger.warning("Failed to read memory store at %s: %s", path, exc)
+        if isinstance(exc, ValueError):
+            keep_unreadable_copy(path)
         return []
 
     try:
@@ -189,6 +192,7 @@ def forget_memory_fact(
 
         removed = candidates[0]
         _write_memory_file(path, [fact for fact in facts if fact.id != removed.id])
+        drop_unreadable_copy(path)
         return ForgetMemoryResult(removed=removed, candidates=candidates)
 
 
@@ -197,6 +201,7 @@ def clear_memory_facts(instance_path: str | Path | None = None) -> None:
     path = memory_path_for_instance(instance_path)
     with _STORE_LOCK:
         _write_memory_file(path, [])
+        drop_unreadable_copy(path)
 
 
 def format_memory_for_prompt(instance_path: str | Path | None = None) -> str:

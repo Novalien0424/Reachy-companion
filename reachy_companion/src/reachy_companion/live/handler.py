@@ -784,8 +784,11 @@ class LiveHandler(ConversationHandler):
             settings = await self._settings()
             # Bounded: a signalling step that never answers would otherwise park
             # the session here, awake and deaf, with nothing to retry it.
-            async with asyncio.timeout(_CONNECT_SECONDS):
-                await peer.connect(key, settings)
+            try:
+                async with asyncio.timeout(_CONNECT_SECONDS):
+                    await peer.connect(key, settings)
+            except TimeoutError:
+                raise TimeoutError(f"Live connect did not finish in {_CONNECT_SECONDS:.0f} s") from None
             deadline = time.monotonic() + 12
             last_tick = last_silence = 0.0
             while not self._stop.is_set():

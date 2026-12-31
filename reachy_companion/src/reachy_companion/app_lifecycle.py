@@ -50,6 +50,14 @@ def run_move(
     """
     deadline = time.monotonic() + _MOVE_BUSY_WAIT_S
     while True:
+        if take_over:
+            # Before each try, the first included: the SDK plays the move's
+            # sound before the step that can be refused. The daemon ignores
+            # this when no move is running.
+            try:
+                robot.client.send_command(StopMoveCmd())
+            except Exception as e:
+                logger.debug("Could not ask the daemon to stop the other move: %s", e)
         try:
             move()
             return
@@ -57,11 +65,6 @@ def run_move(
             if time.monotonic() >= deadline:
                 raise
             logger.info("Another move is running; waiting to %s", what)
-            if take_over:
-                try:
-                    robot.client.send_command(StopMoveCmd())
-                except Exception as e:
-                    logger.debug("Could not ask the daemon to stop the other move: %s", e)
             time.sleep(_MOVE_BUSY_STEP_S)
 
 
