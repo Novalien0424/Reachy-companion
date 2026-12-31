@@ -113,6 +113,41 @@ Python **≥3.11**; install with `uv`. Key deps: numpy≥2.2.5, scipy, onnxrunti
 7. SDK↔daemon version skew warns (`reachy_mini.py:410-431`); pin versions.
 8. Face model + emotion datasets download from HF on first use — **preload before demos** or cold cache = visible stall.
 
+## Releases after v1.13.0 (release notes only, 2026-12-31)
+
+The robot runs daemon and SDK 1.13.0. Upstream is at v1.16.0 (2026-12-08),
+after v1.14.0, v1.15.0 and v1.15.1. Read from the GitHub release notes and
+`pyproject.toml` at each tag; the clone was not refreshed and no source was
+diffed, so check every item below in code before relying on it.
+
+- **Daemon CPU.** 1.16.0 reads the IMU once per control tick instead of three
+  times: 36% to 32% of a core on the Wireless (#1582). 1.15.0 swaps
+  `log-throttling` for a cheaper IK-error throttle (#1550) and tears down the
+  `play_sound` playbin, which leaked its threads and replayed the file every
+  12,198 s (#1330).
+- **Audio.** 1.14.0 cuts speech cleanly on a barge-in with no leftover burst
+  (#1463). 1.16.0 fixes a head-wobbler race during playback (#1524).
+- **Start-up.** 1.14.0 reuses the media pipeline built at init (#1490) and
+  sends the daemon status on connect, saving up to 2 s per `ReachyMini()`
+  (#1489). 1.15.0 brings the API up without waiting for the boot Wi-Fi scan
+  (#1572).
+- **Stuck states.** 1.15.0 clears the app slot when stop cleanup fails, the
+  "stopping" state of D-038 (#1533), and kills an app left by a dead daemon
+  (#1570). 1.16.0 makes the SDK reconnect after a dropped socket (#1574).
+- **Changes our app would meet.** 1.14.0: `goto_target()` raises
+  `MoveBusyError` while another move runs (#1513); `moves.py` calls it once
+  and does not catch that. 1.15.0: app web servers refuse cross-site browser
+  requests to the UI and `/rpc` (#1569). 1.16.0: the first boot after a daemon
+  update refreshes the official Conversation App in the shared apps venv
+  (#1584); here it is 1.1.1, upstream 1.3.1.
+- **Modules.** Motor controller 1.5.6 here, 1.6.0 required by 1.15.0 (6 V
+  voltage cap, #1566). IMU library 1.0.0rc1 here, 1.1.0 required by 1.16.0;
+  1.0.0 fixed Wireless IMU temperatures and a suspended accelerometer (#1538).
+  Rust kinematics 1.0.3 and the dances library 0.2.1 are current.
+
+None of this removes the cause of the broken voice in D-065. The stated CPU
+saving is four points of one core.
+
 ## Upstream changes since baseline (`a258a00` → `a9a2a42a`, 2026-10-28)
 
 Robot daemon is `v1.10.0rc5` (`221b3c3c`); its runtime code equals the

@@ -1,4 +1,4 @@
-# Session handoff — 2026-12-31 (1.49.1 built, not installed)
+# Session handoff — 2026-12-31 (1.49.1 installed)
 
 The owner reported a voice that breaks apart. The robot's log shows the Live
 speaker queue being cleared mid-speech when the CPU is busy. 1.49.1 adds a
@@ -6,9 +6,10 @@ speaker queue being cleared mid-speech when the CPU is busy. 1.49.1 adds a
 plays late speech late. D-065 has the measurements, the lab figures and the
 cost: about 160 to 190 ms more before the first sound.
 
-The robot still has 1.49.0. Next, on request and with no visit active, install
-1.49.1, then read `Live audio health` after a real conversation and set
-`LIVE_PLAYOUT_CUSHION_MS` from it. Keep SSH checks short during a visit: a
+The robot has 1.49.1, installed with the app stopped. Next, read `Live audio
+health` after a real conversation and set `LIVE_PLAYOUT_CUSHION_MS` from it.
+The daemon is at 1.13.0 and upstream at 1.16.0; the notes are in
+`docs/research-reachy-sdk.md`. A daemon update needs the owner's separate go. Keep SSH checks short during a visit: a
 login and a wide journal search were heard as cut speech.
 
 # Session handoff — 2026-12-30 (1.49.0 installed, not room-tested)

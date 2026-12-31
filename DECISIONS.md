@@ -3551,7 +3551,11 @@ Lab, 2026-12-31, on the Mac: `scripts/playout_lab.py` drives the real `LivePlayb
 
 Cost. The first sound of a burst comes about 160 to 190 ms later (lab: 157 to 211 ms before, 354 to 396 ms after). Smaller cushions were measured against the two short-stall profiles: 0 gave 4 to 5 holes, 80 ms one hole of up to 118 ms, 120 ms up to two short holes, 160 ms none or one of 21 ms.
 
-Not verified on the robot. The lab pipeline is a copy on another GStreamer build, and its stalls are invented. The robot's own stall lengths are not known yet: the health line is there to show them, and the cushion should be set from it. The load itself is untouched: the daemon is outside app deploys.
+Lab on the robot, 2026-12-31, idle with no app running (GStreamer 1.26.2, fifteen seconds per profile): the 1.49.0 code gave 4 holes for each short-stall profile, and with every pass at 30 ms it cleared 11 times and lost 9.3 of 15 s. The 1.49.1 code gave no hole in any of the three. First sound moved from about 155 ms to about 340 ms.
+
+Installed Companion 1.49.1 on Wireless, 2026-12-31, with the app stopped before and after. Wheel SHA-256 `a66d130212fbe0887c0c30f687d017b106637fa20db5e789ee1cad7a2477242c`. Only the app package changed. The 1.49.0 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1491/`. The installed SDK has the 200 ms gap reset and 50 ms sink buffer the lab copies.
+
+Not verified in a conversation. The lab's stalls are invented. The robot's own stall lengths are not known yet: the health line is there to show them, and the cushion should be set from it. The load itself is untouched: the daemon is outside app deploys. Upstream daemon releases after 1.13.0 are listed in `docs/research-reachy-sdk.md`; the one stated CPU saving is four points of a core.
 
 Care during a visit. An SSH login and a wide journal search were heard as cut speech here. Keep checks short while someone is talking to the robot.
 

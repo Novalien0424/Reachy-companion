@@ -5,11 +5,13 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.49.1 built, not installed, 2026-12-31.** Live speech no longer cuts out and
+**1.49.1 installed, not heard in a conversation yet, 2026-12-31.** Live speech no longer cuts out and
 restarts when the robot is busy: it starts with a 160 ms cushion, late speech is
 played late, and each conversation logs audio health counts. The cause was
 measured in the robot's log and reproduced in a lab copy of the speaker
-pipeline. See D-065 and `LIVE-1491-PLAYOUT`.
+pipeline, on the Mac and on the idle robot. The daemon is three releases behind
+upstream (1.13.0, upstream 1.16.0); see `docs/research-reachy-sdk.md`. See D-065
+and `LIVE-1491-PLAYOUT`.
 
 **1.49.0 installed, not room-tested, 2026-12-30.** Reachy can learn a Wi-Fi network
 from a QR code or a printed label, save it after a spoken yes, switch to a

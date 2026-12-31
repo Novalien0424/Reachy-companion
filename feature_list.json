@@ -5,8 +5,8 @@
       "behavior": "Reachy's Live voice plays without holes or restarts while the robot is busy. Speech starts with a 160 ms cushion, late speech is played late, and each conversation logs audio health counts.",
       "verification": "On the Wireless robot: hold a conversation of several minutes with the camera on, then read the session's `Live audio health` line and count `Live speaker queue full` lines. Expect no clears, and compare the late and starved counts with what was heard.",
       "state": "implemented-unverified",
-      "evidence": "Robot log, 2026-12-31, read only: seven `Live speaker queue full` clears in seven days, six in one three-minute conversation at load average 5. Lab, 2026-12-31: scripts/playout_lab.py with the real playback code and a copy of the SDK speaker pipeline; before and after figures are in D-065. tests/test_live_playback.py and tests/test_live_handler.py cover the cushion, the single-frame hand-over, the late-speech limit and the health line. Not installed.",
-      "next": "Install 1.49.1 when the owner asks and no visit is active, then read the health line after a real conversation and set the cushion from it."
+      "evidence": "Robot log, 2026-12-31, read only: seven `Live speaker queue full` clears in seven days, six in one three-minute conversation at load average 5. Lab, 2026-12-31: scripts/playout_lab.py with the real playback code and a copy of the SDK speaker pipeline; before and after figures are in D-065. tests/test_live_playback.py and tests/test_live_handler.py cover the cushion, the single-frame hand-over, the late-speech limit and the health line. The same lab on the idle robot, 2026-12-31: the 1.49.0 code lost 9.3 of 15 s with a slow loop, the 1.49.1 code had no hole in three profiles. Installed 2026-12-31 with the app stopped. No conversation has run on it yet.",
+      "next": "After a real conversation, read the `Live audio health` line and set the cushion from it."
     },
     {
       "id": "WIFI-1490-LEARN",
