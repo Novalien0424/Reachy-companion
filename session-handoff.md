@@ -1,4 +1,4 @@
-# Session handoff — 2027-01-01 (1.51.0 in the tree, robot on 1.50.2)
+# Session handoff — 2027-01-01 (1.51.0 installed)
 
 The owner reported that Reachy stops responding. One visit on 1.50.2 was read
 from the log: a `look_around` picture was refused by the Live data channel,
@@ -7,9 +7,10 @@ rule: GPT-Live decides when to speak and when to listen, and gates that are
 not needed go. 1.51.0 does both; D-068 has the log, the cause, what is not
 established and what the new default gives up.
 
-1.51.0 is not installed. Until it is, a camera or look request on Live can
-silence the visit; sleeping and waking Reachy starts a fresh one. After the
-install, read `Live data channel limit` from the first session and record it.
+1.51.0 is installed, with the app stopped before and after; the robot is
+asleep. No conversation has run on it. After the first one, read `Live data
+channel limit`, any `Live still reduced` and any `Live speech withheld` line,
+and record the limit in D-068.
 The window code stays behind `LIVE_MODEL_DECIDES_SPEECH=false` until the
 default has been heard in the room.
 

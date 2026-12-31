@@ -5,7 +5,7 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.51.0 in the tree, not installed, 2027-01-01.** On 1.50.2 the owner found
+**1.51.0 installed, no conversation on it yet, 2027-01-01.** On 1.50.2 the owner found
 Reachy going silent. The log shows a `look_around` picture refused by the Live
 data channel and the request left open. 1.51.0 fits a still to the channel and
 reports a result that cannot be sent. By the owner's rule GPT-Live now decides
