@@ -653,3 +653,36 @@ async def test_first_audio_is_counted_once_even_as_captions_continue(live_conver
     assert caplog.text.count("first audio after latest input") == 1
     assert "瑞奇" not in caplog.text
     assert h._spoken == 1 and h._named_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_all_waiting_speech_leaves_in_one_frame():
+    """The speaker loop takes one item per pass, so one item has to carry everything queued."""
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), camera_enabled=False))
+    assert handler.output_queue.maxsize == 150
+    for value in (1, 2, 3):
+        handler.output_queue.put_nowait((16000, np.full(320, value, np.int16)))
+    rate, frame = await handler.emit()
+    assert rate == 16000 and frame.size == 960
+    assert frame[0] == 1 and frame[320] == 2 and frame[-1] == 3
+    assert handler.output_queue.empty() and await handler.emit() is None
+
+
+def test_speech_that_waited_too_long_for_the_loop_is_dropped_and_counted():
+    """Late speech is kept for 1.5 s; beyond that it is counted, never silently lost."""
+    from reachy_companion.live import transport
+
+    loop = Mock(is_closed=Mock(return_value=False))
+    peer = transport.LivePeer.__new__(transport.LivePeer)
+    peer.loop, peer.closed, peer.audio_dropped, peer._audio_pending = loop, False, 0, 0
+    peer.g = SimpleNamespace(FlowReturn=SimpleNamespace(OK="ok"))
+    buffer = Mock(get_size=Mock(return_value=4), extract_dup=Mock(return_value=b"\x00\x00\x00\x00"))
+    sink = Mock(emit=Mock(return_value=Mock(get_buffer=Mock(return_value=buffer))))
+    for _ in range(80):
+        assert peer._sample(sink) == "ok"
+    assert loop.call_soon_threadsafe.call_count == 75 and peer.audio_dropped == 5
+    # The loop catches up: the next packet is accepted again.
+    peer.on_audio = Mock()
+    peer._play(b"\x00\x00")
+    peer._sample(sink)
+    assert loop.call_soon_threadsafe.call_count == 76

@@ -1,6 +1,14 @@
 {
   "items": [
     {
+      "id": "LIVE-1491-PLAYOUT",
+      "behavior": "Reachy's Live voice plays without holes or restarts while the robot is busy. Speech starts with a 160 ms cushion, late speech is played late, and each conversation logs audio health counts.",
+      "verification": "On the Wireless robot: hold a conversation of several minutes with the camera on, then read the session's `Live audio health` line and count `Live speaker queue full` lines. Expect no clears, and compare the late and starved counts with what was heard.",
+      "state": "implemented-unverified",
+      "evidence": "Robot log, 2026-12-31, read only: seven `Live speaker queue full` clears in seven days, six in one three-minute conversation at load average 5. Lab, 2026-12-31: scripts/playout_lab.py with the real playback code and a copy of the SDK speaker pipeline; before and after figures are in D-065. tests/test_live_playback.py and tests/test_live_handler.py cover the cushion, the single-frame hand-over, the late-speech limit and the health line. Not installed.",
+      "next": "Install 1.49.1 when the owner asks and no visit is active, then read the health line after a real conversation and set the cushion from it."
+    },
+    {
       "id": "WIFI-1490-LEARN",
       "behavior": "On request Reachy photographs a Wi-Fi QR code or a printed name and password, keeps the sharpest of five photos, reads the network, reads it back and saves it after a yes. Saving keeps the current connection. On request it switches to a saved network and returns to the previous one if that fails. It reports each step.",
       "verification": "On the Wireless robot: show a phone hotspot QR code and say 「幫我記住這個 Wi-Fi」, answer yes, and check the network in the dashboard's saved list with the connection unchanged. Repeat with a printed label and compare the spelled password. Say no once and check nothing is saved. Ask to switch to the hotspot and back, once with the hotspot off. Ask which network Reachy is on. Check the visit summary holds no password.",

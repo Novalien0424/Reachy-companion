@@ -17,6 +17,9 @@ URL = "https://api.openai.com/v1/live/sessions"
 WIDTH, HEIGHT, FPS = 640, 360, 5
 RATE = 16000
 OUTPUT_RATE = 24000
+# Decoded 20 ms packets allowed to wait for a busy conversation loop: 1.5 s.
+# At 20 a 0.6 s stall cost 0.2 s of speech outright.
+_MAX_PENDING_AUDIO = 75
 
 # No live sources here. Camera is idle until the app explicitly feeds a frame.
 _PIPELINE = """
@@ -66,6 +69,7 @@ class LivePeer:
         self.frames = 0
         self.packets = 0
         self.audio_packets = 0
+        self.audio_dropped = 0
         self._audio_pending = 0
         self._rx: Any = None
 
@@ -107,12 +111,18 @@ class LivePeer:
 
     def _sample(self, sink: Any) -> Any:
         sample = sink.emit("pull-sample")
-        if sample is not None and not self.closed and not self.loop.is_closed() and self._audio_pending < 20:
-            buf = sample.get_buffer()
-            data = buf.extract_dup(0, buf.get_size())
-            self._audio_pending += 1
-            with contextlib.suppress(RuntimeError):
-                self.loop.call_soon_threadsafe(self._play, data)
+        if sample is None or self.closed or self.loop.is_closed():
+            return self.g.FlowReturn.OK
+        if self._audio_pending >= _MAX_PENDING_AUDIO:
+            # The conversation loop has not run for that long. Speech this
+            # old is dropped and counted; anything younger is played late.
+            self.audio_dropped += 1
+            return self.g.FlowReturn.OK
+        buf = sample.get_buffer()
+        data = buf.extract_dup(0, buf.get_size())
+        self._audio_pending += 1
+        with contextlib.suppress(RuntimeError):
+            self.loop.call_soon_threadsafe(self._play, data)
         return self.g.FlowReturn.OK
 
     def _play(self, data: bytes) -> None:

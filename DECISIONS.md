@@ -3518,3 +3518,41 @@ Review, 2026-12-30. An independent review before any install found defects, all 
 Installed Companion 1.49.0 on Wireless, 2026-12-30, with the app stopped before and after. Wheel SHA-256 `a28c27d7bb307ce3bc9d9567369d0ddbf50b22af1daa7b9e57775ef4276e5a18`. The install added `zxing-cpp` 3.2.3 and changed nothing else; the SDK stays 1.13.0. On the robot the decoder read a generated Wi-Fi code and the app finds `nmcli`. The 1.48.0 wheel and a private instance backup are in `~/.local/state/reachy-companion/release-1490/`. `pip check` reports mediapipe against protobuf 7, a state from 2026-10-29 that this install did not touch. The owner asked for no room test yet, so no network was saved or switched.
 
 Rollback. Remove `wifi` from the locked profile and from `_LIVE_ONLY` in `live/delegation.py`, or reinstall the 1.48.0 wheel. Forget a saved network from the dashboard.
+
+## D-065 — Live speech gets a playout cushion and is no longer cut when the robot is busy (2026-12-31)
+
+The owner reported that Reachy's voice sometimes breaks apart.
+
+Measured on the robot, reading only. In seven days of log the line `Live speaker queue full; clearing stale buffered audio` appears seven times, six of them on 2026-12-31 inside three minutes of one conversation. Each one throws away the queued speech, flushes the SDK player and starts the speech again a moment later. The load average was 5 on four cores, with the daemon near one full core and the app spread over several threads. Four of the six came within three seconds of two SSH logins made for this diagnosis: a login starts the user's PipeWire stack, and a week-wide journal search used 5 to 9 s of CPU. The other three came with no login open, two of them right after the app started.
+
+Cause. GPT-Live sends speech over WebRTC at the pace it is spoken, one 20 ms packet at a time, and the app passed each packet straight to the speaker. Three things followed.
+
+- **No margin.** The speaker had nothing in hand. In a copy of the SDK's playback pipeline a 30 ms stall of the conversation loop opened a 200 ms hole in the sound.
+- **One packet per pass.** The speaker loop took one queue item per pass of the event loop, while every packet that had arrived was queued in the same pass. When a pass took longer than 20 ms the queue grew, and at 50 items the code cleared everything.
+- **Late speech dropped.** The transport kept 20 packets for a loop that was away and dropped the rest without a count.
+
+Changes, all in the app's Live path.
+
+- **Cushion.** `LivePlayback` holds the first 160 ms of a burst of speech and hands it over at once, so the speaker runs that far ahead of the clock. A new cushion is built only when the speaker has run dry: a short pause between sentences adds no delay. `LIVE_PLAYOUT_CUSHION_MS` sets it, from 0 (off) to 400.
+- **Everything waiting leaves in one frame.** `LiveHandler.emit` returns all queued speech as one frame, so a slow pass cannot make the queue grow.
+- **Clearing is for a dead consumer only.** The queue limit went from 1 s to 3 s.
+- **Late speech is played late.** The transport keeps 75 packets (1.5 s) and counts what it drops beyond that.
+- **Health line.** Each session logs `Live audio health …` at its close: how many packets were 60, 120 and 250 ms late, the worst arrival, how often and for how long the speaker ran out, the queue peak, clears and drops. Counts only.
+
+Lab, 2026-12-31, on the Mac: `scripts/playout_lab.py` drives the real `LivePlayback` with the robot's voice preset into a copy of the SDK pipeline (GStreamer 1.28.6) and records what the speaker would play. Thirty seconds of tone for the stall profiles and twenty for the slow-loop ones, same seed before and after.
+
+| Loop behaviour | Before | After |
+| --- | --- | --- |
+| Stalls of 30 to 60 ms, about one a second | 1 hole, 222 ms | no hole |
+| Stalls of 40 to 150 ms | 1 hole, 264 ms | no hole |
+| Stalls of 0.1 to 1.2 s | 13 holes, 6.5 s; 6.1 s of speech lost | 4 holes, 2.0 s; 1.1 s lost |
+| Every pass takes 30 ms | 20 clears, 17.0 of 20 s lost | no hole |
+| Every pass takes 100 ms | 21 clears, 18.0 of 20 s lost | no hole |
+
+Cost. The first sound of a burst comes about 160 to 190 ms later (lab: 157 to 211 ms before, 354 to 396 ms after). Smaller cushions were measured against the two short-stall profiles: 0 gave 4 to 5 holes, 80 ms one hole of up to 118 ms, 120 ms up to two short holes, 160 ms none or one of 21 ms.
+
+Not verified on the robot. The lab pipeline is a copy on another GStreamer build, and its stalls are invented. The robot's own stall lengths are not known yet: the health line is there to show them, and the cushion should be set from it. The load itself is untouched: the daemon is outside app deploys.
+
+Care during a visit. An SSH login and a wide journal search were heard as cut speech here. Keep checks short while someone is talking to the robot.
+
+Rollback. Set `LIVE_PLAYOUT_CUSHION_MS=0` for immediate playback, or reinstall the 1.49.0 wheel.

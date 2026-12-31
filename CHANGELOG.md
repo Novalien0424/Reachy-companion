@@ -9,6 +9,13 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.49.1] — 2026-12-31 · Speech that does not break apart (not installed yet)
+
+- Reachy's Live voice no longer cuts out and restarts when the robot is busy. Speech starts with a 160 ms cushion, so short stalls are not heard.
+- Speech that arrives late is played late instead of being dropped.
+- Each conversation logs one line of audio health counts.
+- `LIVE_PLAYOUT_CUSHION_MS` sets the cushion; 0 turns it off.
+
 ## [1.49.0] — 2026-12-30 · Wi-Fi from the camera
 
 - Show Reachy a Wi-Fi QR code or a printed network name and password and ask it to remember the network. It takes five photos, uses the sharpest and says what it found.

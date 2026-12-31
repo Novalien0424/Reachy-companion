@@ -22,4 +22,6 @@ Interpret each observation independently.
 - `package` compares the installed distribution and entry point with `reachy_companion/pyproject.toml`, Python source hashes with the working tree, and recorded wheel SHA-256 with a same-version file in `dist/` when available. A null wheel result is inconclusive. These checks leave instance state out and cannot identify a Git commit uniquely.
 - Exit 1 means a check failed. Keep good observations, treat missing fields as unknown, and check `unverified`. Exit 0 can still report a mismatch or an absent app.
 
+During a visit keep SSH checks short and narrow. A login starts the user's PipeWire stack and a wide journal search loads the CPU; on 2026-12-31 both were heard as cut speech (D-065).
+
 For connection failures compare the configured address with `reachy-mini.local` on the home LAN. A failed ping alone is inconclusive. For route drift check the robot's `/openapi.json` on port 8000 against the [REST reference](https://huggingface.co/docs/reachy_mini/en/API/rest-api). The v1.13 daemon exposes `GET /api/apps/list-available/installed`. Use the [app guide](https://huggingface.co/docs/reachy_mini/en/SDK/apps) for lifecycle semantics. If SSH trust or key authentication fails, report package identity as unverified and preserve host checking.

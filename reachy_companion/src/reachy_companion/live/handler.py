@@ -19,7 +19,7 @@ from reachy_companion.hanova import tv_session, audio_drain, music_hooks
 from reachy_companion.streaming import wait_for_item, audio_to_int16
 from reachy_companion.record_mode import clear_record_log, record_room_transcript
 from reachy_companion.live.behavior import LiveActionGuard, camera_policy, build_instructions, conversation_policy
-from reachy_companion.live.playback import LivePlayback
+from reachy_companion.live.playback import MAX_QUEUE, LivePlayback
 from reachy_companion.sleep_summary import record_transcript, write_sleep_summaries
 from reachy_companion.audio.envparse import env_bool
 from reachy_companion.live.transport import FPS, RATE, MODEL, WIDTH, HEIGHT, LivePeer
@@ -101,7 +101,7 @@ class LiveHandler(ConversationHandler):
             except Exception as exc:
                 logger.warning("Live camera preparation failed (%s)", type(exc).__name__)
         self.instance_path = instance_path
-        self.output_queue = asyncio.Queue(maxsize=50)
+        self.output_queue = asyncio.Queue(maxsize=MAX_QUEUE)
         self.mode = _boot_conversation_mode()
         voice = os.getenv("LIVE_VOICE", "bailin").lower().strip()
         self.voice = voice if voice in VOICES else "bailin"
@@ -299,8 +299,21 @@ class LiveHandler(ConversationHandler):
             self._mic_at = time.monotonic()
 
     async def emit(self) -> HandlerOutput:
-        """LocalStream retires enqueued audio at the actual speaker."""
-        return await wait_for_item(self.output_queue)
+        """LocalStream retires enqueued audio at the actual speaker.
+
+        Everything waiting goes out as one frame. The speaker loop takes one
+        item per pass of the event loop, so on a busy robot single packets
+        queued up faster than they left and the speech fell behind.
+        """
+        first = await wait_for_item(self.output_queue)
+        if not isinstance(first, tuple) or self.output_queue.empty():
+            return first
+        rate, parts = first[0], [first[1]]
+        while not self.output_queue.empty():
+            item = self.output_queue.get_nowait()
+            if isinstance(item, tuple):
+                parts.append(item[1])
+        return rate, np.concatenate(parts)
 
     def _permit_reply(self) -> None:
         """Allow the next answer or a verified update to a request."""
@@ -854,6 +867,9 @@ class LiveHandler(ConversationHandler):
                 peer.frames,
                 peer.packets,
             )
+            # Counts only: how late speech packets reached this loop and
+            # whether the speaker ran out. Read it before changing the cushion.
+            logger.info("Live audio health %s dropped=%s", self.player.health.summary(), peer.audio_dropped)
 
     async def shutdown(self) -> None:
         """End sharing and finalize visit memory exactly once on sleep."""

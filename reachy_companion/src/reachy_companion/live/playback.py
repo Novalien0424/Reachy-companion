@@ -6,6 +6,7 @@ import time
 import asyncio
 import logging
 from typing import Any, Callable
+from dataclasses import field, dataclass
 
 import soxr
 import numpy as np
@@ -22,8 +23,18 @@ logger = logging.getLogger(__name__)
 
 _SOURCE_RATE = 24000
 _OUTPUT_RATE = 16000
-_MAX_QUEUE = 50
+# Three seconds. The speaker loop empties the queue on every pass, so only a
+# consumer that has stopped altogether gets this far, and then the audio is stale.
+MAX_QUEUE = 150
 _CHUNK_SAMPLES = 320
+# Speech arrives over WebRTC at the pace it is spoken, so the speaker has
+# nothing in hand: in the SDK's mixer a 30 ms stall of this loop opens a 200 ms
+# hole in a word (lab, 2026-12-31). Holding the start of each burst and handing
+# it over at once puts the speaker that far ahead of the clock (D-065).
+_CUSHION_MS = 160.0
+_MAX_CUSHION_MS = 400.0
+_HOLD_SLACK_S = 0.04  # A short burst is released this long after its cushion time
+_LATE_S = (0.06, 0.12, 0.25)  # Arrival gaps worth counting, against 20 ms packets
 _END_SILENCE_S = 0.18
 _IDLE_PEAK = 3  # PCM16 decoder residue below -80 dBFS on Wireless
 _PREROLL = 960  # Keep 40 ms of idle silence before the signal begins
@@ -78,6 +89,29 @@ class _SpeechResampler:
         return result
 
 
+@dataclass
+class PlaybackHealth:
+    """Counts of what could have broken the voice in one session. No audio, no text."""
+
+    packets: int = 0  # voiced bursts' packets seen by this loop
+    bursts: int = 0  # times the speaker had run dry and a cushion was built
+    late: list[int] = field(default_factory=lambda: [0] * len(_LATE_S))
+    worst_arrival_ms: int = 0
+    starved: int = 0  # times audio arrived after the speaker had run out mid-burst
+    starved_ms: int = 0
+    queue_peak: int = 0
+    overflows: int = 0
+
+    def summary(self) -> str:
+        """Return the one-line form that goes into the log."""
+        late = " ".join(f"late{int(s * 1000)}={n}" for s, n in zip(_LATE_S, self.late))
+        return (
+            f"packets={self.packets} bursts={self.bursts} {late} worst_arrival_ms={self.worst_arrival_ms} "
+            f"starved={self.starved} starved_ms={self.starved_ms} queue_peak={self.queue_peak} "
+            f"overflows={self.overflows}"
+        )
+
+
 class LivePlayback:
     """Play model PCM through the voice effects and track speaker activity.
 
@@ -116,8 +150,18 @@ class LivePlayback:
         self._waiting_for_gap = False
         self._observed_spoke_until = audio_drain.spoke_until()
         self._sink_active = False
+        cushion_ms = env_float("LIVE_PLAYOUT_CUSHION_MS", _CUSHION_MS, lo=0.0, hi=_MAX_CUSHION_MS)
+        self._cushion = int(cushion_ms * _OUTPUT_RATE / 1000)
+        self._held: list[NDArray[np.int16]] = []
+        self._held_samples = 0
+        self._held_since = 0.0
+        # When the audio handed over so far will have finished playing.
+        self._plays_until = 0.0
+        self._last_packet = 0.0
+        self.health = PlaybackHealth()
         self.last_voiced = 0.0
         self.played_count = 0
+        logger.info("Live playout cushion %d ms", round(cushion_ms))
 
     @property
     def speaking(self) -> bool:
@@ -131,6 +175,7 @@ class LivePlayback:
         self._silent_samples = 0
         self._active = False
         self._waiting_for_gap = False
+        self._last_packet = 0.0
 
     def _set_speaking(self, value: bool) -> None:
         if self._speaking != value:
@@ -147,15 +192,42 @@ class LivePlayback:
                 music_hooks.on_response_created()
                 self._response_open = True
                 self._set_speaking(True)
-            if self._queue.qsize() >= _MAX_QUEUE or self._queue.full():
-                logger.warning("Live speaker queue full; clearing stale buffered audio")
-                self.reset()
+            now = self._clock()
+            dry = self._plays_until <= now
+            if dry and not self._held and self._cushion:
+                # The speaker has nothing in hand, so whatever comes next
+                # would play with no margin. Build the margin first.
+                self._held_since = now
+                self.health.bursts += 1
+            if self._held or (dry and self._cushion):
+                self._held.append(chunk)
+                self._held_samples += int(chunk.size)
+                if self._held_samples >= self._cushion and not self._release():
+                    return
+            elif not self._put(chunk):
                 return
-            music_hooks.on_response_audio(int(chunk.size), _OUTPUT_RATE)
-            self._queue.put_nowait((_OUTPUT_RATE, chunk))
-            if np.any(chunk):
-                self.played_count += 1
-                self.last_voiced = self._clock()
+
+    def _put(self, chunk: NDArray[np.int16]) -> bool:
+        """Hand one chunk to the speaker loop. False when stale audio had to be cleared."""
+        if self._queue.qsize() >= MAX_QUEUE or self._queue.full():
+            logger.warning("Live speaker queue full; clearing stale buffered audio")
+            self.health.overflows += 1
+            self.reset()
+            return False
+        now = self._clock()
+        music_hooks.on_response_audio(int(chunk.size), _OUTPUT_RATE)
+        self._queue.put_nowait((_OUTPUT_RATE, chunk))
+        self.health.queue_peak = max(self.health.queue_peak, self._queue.qsize())
+        self._plays_until = max(self._plays_until, now) + chunk.size / _OUTPUT_RATE
+        if np.any(chunk):
+            self.played_count += 1
+            self.last_voiced = now
+        return True
+
+    def _release(self) -> bool:
+        """Hand over everything held, in order and in one go."""
+        held, self._held, self._held_samples = self._held, [], 0
+        return all(self._put(chunk) for chunk in held)
 
     def _process(self, pcm: NDArray[np.int16]) -> None:
         self._enqueue(self._resampler.process(self._fx.process(pcm)))
@@ -174,6 +246,8 @@ class LivePlayback:
                 end = max(end, int(decay[-1]) + 1 + _CHUNK_SAMPLES)
             self._enqueue(tail[:end])
             self._reset_dsp()
+        # A burst shorter than the cushion has nothing more to wait for.
+        self._release()
         if self._response_open:
             self._response_open = False
             music_hooks.on_assistant_turn_ended(self._deps)
@@ -202,6 +276,8 @@ class LivePlayback:
         # After speech, decoded silence can hover at +/-1 indefinitely. Let
         # motion and music settle. Keep the quiet lead-in and process full
         # packets during speech, including the filter tail.
+        if voiced or self._active:
+            self._note_arrival(now)
         if voiced:
             if not self._active:
                 self._active = True
@@ -220,10 +296,28 @@ class LivePlayback:
         else:
             self._pre = np.concatenate((self._pre, pcm))[-_PREROLL:].copy()
 
+    def _note_arrival(self, now: float) -> None:
+        """Count how late this packet of a burst is, and whether the speaker ran out waiting."""
+        health = self.health
+        health.packets += 1
+        if self._last_packet:
+            gap = now - self._last_packet
+            for index, limit in enumerate(_LATE_S):
+                health.late[index] += gap >= limit
+            health.worst_arrival_ms = max(health.worst_arrival_ms, round(gap * 1000))
+            if self._active and not self._held and 0.0 < self._plays_until < now:
+                health.starved += 1
+                health.starved_ms += round((now - self._plays_until) * 1000)
+        self._last_packet = now
+
     def tick(self) -> None:
         """Detect packet gaps, finish filter tails, and update audible state."""
-        if self._active and self._clock() - self._last_input_voice >= _END_SILENCE_S:
+        now = self._clock()
+        if self._active and now - self._last_input_voice >= _END_SILENCE_S:
             self._finish()
+        elif self._held and now - self._held_since >= self._cushion / _OUTPUT_RATE + _HOLD_SLACK_S:
+            # Packets stopped coming before the cushion filled. Play what there is.
+            self._release()
         if self._speaking:
             # LocalStream reports samples at the SDK sink. Queue admission
             # alone cannot report playback; queued audio may be cleared.
@@ -245,6 +339,8 @@ class LivePlayback:
         """Discard the current speech, including queued and hardware-buffered PCM."""
         was_active = self._active or self._response_open or self._speaking
         self._reset_dsp()
+        self._held, self._held_samples = [], 0
+        self._plays_until = 0.0
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()

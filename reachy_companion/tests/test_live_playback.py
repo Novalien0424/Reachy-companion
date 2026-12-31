@@ -330,7 +330,7 @@ def test_prior_buffer_does_not_report_new_playback(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("VOICEFX_ENABLED", "0")
     audio_drain.note_chunk(16000, 16000)
     playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
-    playback.feed(_tone(100))
+    playback.feed(_tone(300))
     playback.tick()
     rig.played.assert_not_called()
     pcm = _read_pcm(rig.queue)
@@ -343,10 +343,11 @@ def test_long_output_is_bounded(monkeypatch: pytest.MonkeyPatch, rig) -> None:
     """A blocked consumer cannot accumulate arbitrarily many PCM chunks."""
     monkeypatch.setenv("VOICEFX_ENABLED", "0")
     playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
-    for _ in range(100):
+    for _ in range(400):
         playback.feed(_tone(20))
-    assert rig.queue.qsize() <= 50
+    assert rig.queue.qsize() <= 150
     assert rig.audio.clear_player.called
+    assert playback.health.overflows >= 1
 
 
 def test_voice_effect_changes_waveform(monkeypatch: pytest.MonkeyPatch, rig) -> None:
@@ -399,3 +400,98 @@ def test_decoded_idle_after_speech_retires_music_and_motion(
     assert 0 < playback.played_count < 30
     playback.feed(_tone(100, amplitude=20))
     assert playback.speaking
+
+
+def _chunks(queue: asyncio.Queue) -> int:
+    return queue.qsize()
+
+
+def test_the_start_of_speech_is_held_and_handed_over_at_once(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """The speaker gets a head start, so a short stall of the loop does not open a hole in a word."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    for _ in range(7):  # 140 ms: not yet the 160 ms cushion
+        playback.feed(_tone(20))
+        rig.clock.now += 0.02
+    assert playback.speaking and rig.queue.empty()
+    fed = 7
+    while rig.queue.empty():  # the resampler keeps a few samples back
+        playback.feed(_tone(20))
+        rig.clock.now += 0.02
+        fed += 1
+    ahead = _read_pcm(rig.queue).size / 16000
+    assert fed <= 10 and 0.16 <= ahead < 0.2
+    # From here on packets pass straight through: the speaker is already ahead.
+    playback.feed(_tone(40))
+    assert _chunks(rig.queue) >= 1
+    assert playback.health.bursts == 1 and playback.health.starved == 0
+
+
+def test_a_burst_shorter_than_the_cushion_is_still_played(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """A one-syllable reply does not wait for audio that is not coming."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    playback.feed(_tone(60))
+    assert rig.queue.empty()
+    # Packets simply stop, as when the network drops them: released on time.
+    rig.clock.now += 0.17
+    playback.tick()
+    assert rig.queue.empty()
+    rig.clock.now += 0.04
+    playback.tick()
+    assert _read_pcm(rig.queue).size >= 900
+
+
+def test_a_pause_shorter_than_the_cushion_does_not_delay_the_next_words(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """Only a speaker that has run dry gets a new cushion."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    for _ in range(20):
+        playback.feed(_tone(20))
+        rig.clock.now += 0.02
+    _read_pcm(rig.queue)
+    # The loop is away for 110 ms; the speaker still had 160 ms in hand.
+    rig.clock.now += 0.11
+    playback.feed(_tone(40))
+    assert _chunks(rig.queue) >= 1 and playback.health.bursts == 1
+    assert playback.health.late == [1, 1, 0] and playback.health.worst_arrival_ms == 130
+    # Away for longer than what was in hand: the speaker ran out, so the
+    # margin is rebuilt once, and the hole is counted.
+    _read_pcm(rig.queue)
+    rig.clock.now += 0.4
+    playback.feed(_tone(40))
+    assert rig.queue.empty() and playback.health.bursts == 2
+    assert playback.health.starved == 1 and playback.health.starved_ms > 300
+
+
+def test_the_cushion_can_be_switched_off(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """`LIVE_PLAYOUT_CUSHION_MS=0` restores immediate playback."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    monkeypatch.setenv("LIVE_PLAYOUT_CUSHION_MS", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    playback.feed(_tone(40))
+    assert _chunks(rig.queue) >= 1 and playback.health.bursts == 0
+
+
+def test_a_stop_also_drops_held_speech(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """Speech still waiting for its cushion must not be heard after an interruption."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    playback.feed(_tone(100))
+    playback.reset()
+    rig.clock.now += 1.0
+    playback.tick()
+    assert rig.queue.empty() and not playback.speaking
+
+
+def test_the_health_line_holds_counts_only(monkeypatch: pytest.MonkeyPatch, rig) -> None:
+    """What is logged per session is numbers, in a fixed order."""
+    monkeypatch.setenv("VOICEFX_ENABLED", "0")
+    playback = LivePlayback(rig.deps, rig.queue, clock=rig.clock, on_played=rig.played)
+    for _ in range(10):
+        playback.feed(_tone(20))
+        rig.clock.now += 0.02
+    line = playback.health.summary()
+    assert line.startswith("packets=10 bursts=1 late60=0 late120=0 late250=0 worst_arrival_ms=20 starved=0 ")
+    assert [part.split("=")[0] for part in line.split()[7:]] == ["starved_ms", "queue_peak", "overflows"]
+    assert all(part.split("=")[1].isdigit() for part in line.split())
