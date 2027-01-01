@@ -37,10 +37,9 @@ from reachy_companion.live.tool_context import compact_tool
 
 logger = logging.getLogger(__name__)
 
-# These require a playback/confirmation protocol or have no useful Live meaning.
-_BLOCKED = {"email_send", "wait_for_user"}
+# No useful Live meaning: Live ends a turn without a tool.
+_BLOCKED = {"wait_for_user"}
 _STILL_TOOLS = {"camera", "look_around"}
-_ACTION_LIMITS = {"drive": {"list"}, "face": {"identify"}}
 # Camera permission is based on caller speech, independently of the model's
 # proposed function arguments. Each explicit request grants a single still.
 _STILL_REQUEST = re.compile(
@@ -62,6 +61,28 @@ _LIVE_ONLY = {"wifi"}
 # After a scan or a reading that did not work out, "is this better?" is a fresh
 # request to look again, with or without the word Wi-Fi in it.
 _WIFI_RETRY_S = 90.0
+# D-070. Enrolling a face writes to the robot's people file, so the caller has
+# to have asked for it in words. The words are wide on purpose: a rail that
+# misses 「以後要認得我」 is the skill broken again. The window covers the name
+# being asked for and a second try after "hold still".
+_FACE_ENROLL_REQUEST = re.compile(
+    r"記住|记住|記得|记得|記一下|记一下|記下|记下|認識|认识|認得|认得|臉|脸|"
+    r"\b(?:remember|memori[sz]e|enrol+|recogni[sz]e|face)\b",
+    re.IGNORECASE,
+)
+_FACE_ENROLL_WINDOW_S = 90.0
+# D-070. 「用你的喇叭播 YouTube 的…」 names YouTube and is still a request for the
+# robot's own speaker. The backend reached for the TV tool on that word alone.
+_SPEAKER_REQUEST = re.compile(
+    r"喇叭|揚聲器|扬声器|你自己(?:播|放|唱)|自己的聲音|只(?:要|聽|听)(?:聲音|声音|音樂|音乐)|"
+    r"不(?:要|用)(?:用|投|開|开)?(?:到)?電視|不(?:要|用)(?:用|投|开)?(?:到)?电视|"
+    r"\b(?:your (?:own )?speaker|robot(?:'s)? speaker|audio only|sound only|just (?:the )?(?:audio|sound)|"
+    r"not on (?:the )?tv|no tv|without (?:the )?tv)\b",
+    re.IGNORECASE,
+)
+# Tools whose write runs only on `confirm: true` after a read-back (hanova.confirm).
+# The yes has to come in a later delegation than the one that asked.
+_CONFIRM_TOOLS = {"wifi", "email_send", "drive"}
 _STILL_DENIAL = re.compile(r"不要|別拍|別看|不用拍|不用看|停止|\b(?:don't|do not|stop|never)\b", re.IGNORECASE)
 _MAX_STILL_AGE_S = 15.0
 _MAX_IMAGE_BASE64 = 2_000_000
@@ -107,6 +128,18 @@ def _clock_result(args: dict[str, Any]) -> dict[str, Any]:
         return result
     except (ZoneInfoNotFoundError, ValueError, OSError):
         return {"error": "Unknown time zone. Use an IANA name such as Asia/Taipei."}
+
+
+def _confirm_key(name: object, args: dict[str, Any]) -> str | None:
+    """Name the read-back a call belongs to, or None when the call needs no yes."""
+    if name not in _CONFIRM_TOOLS:
+        return None
+    action = args.get("action")
+    if name == "wifi":
+        return None if action == "status" else "wifi"
+    if name == "drive":
+        return f"drive:{action}" if action in ("upload", "trash") else None
+    return str(name)
 
 
 def _outcome(authorized: bool, result: dict[str, Any]) -> str:
@@ -188,6 +221,7 @@ class LiveDelegation:
         self._still_used_at = 0.0
         self._armed: dict[str, str] = {}
         self._wifi_retry_until = 0.0
+        self._face_enroll_until = 0.0
 
     def _available_spec(self, tool: Tool) -> dict[str, Any] | None:
         if (tool.name not in CORE_TOOL_NAMES and tool.name not in _LIVE_ONLY) or tool.name in _BLOCKED:
@@ -205,9 +239,7 @@ class LiveDelegation:
             return None
         if tool.name in _STILL_TOOLS and not self._deps.camera_enabled:
             return None
-        if tool.name == "face" and (
-            not self._deps.camera_enabled or self._deps.face_recognizer is None or self._sharing()
-        ):
+        if tool.name == "face" and (not self._deps.camera_enabled or self._deps.face_recognizer is None):
             return None
         if tool.name == "wifi" and not wifi_profiles.available():
             return None
@@ -218,18 +250,7 @@ class LiveDelegation:
         spec = copy.deepcopy(tool.spec())
         schema = spec["parameters"]
         properties = schema.get("properties", {})
-        if tool.name in _ACTION_LIMITS:
-            actions = properties["action"]["enum"]
-            properties["action"]["enum"] = [a for a in actions if a in _ACTION_LIMITS[tool.name]]
-            if tool.name == "drive":
-                spec["description"] = "List files in the user's configured Google Drive."
-                properties.pop("confirm", None)
-                properties.pop("file_id", None)
-                properties.pop("name", None)
-            elif tool.name == "face":
-                spec["description"] = "Identify the person in front of the robot using local face recognition."
-                properties.pop("name", None)
-        if tool.name in _STILL_TOOLS:
+        if tool.name in _STILL_TOOLS and not self._sharing():
             spec["description"] += " Use only for one still explicitly requested by the caller."
         if tool.name == "home_control" and (not settings.ha_url() or not settings.ha_token()):
             return None
@@ -238,7 +259,13 @@ class LiveDelegation:
             return None
         if tool.name in settings.TOOL_PREREQS and not settings.tool_available(tool.name):
             return None
-        if tool.name == "drive" and not settings.tool_available("drive_list"):
+        if tool.name == "drive":
+            prerequisites = {"list": "drive_list", "upload": "drive_upload", "trash": "drive_trash"}
+            actions = properties["action"]["enum"]
+            properties["action"]["enum"] = [a for a in actions if settings.tool_available(prerequisites.get(a, a))]
+            if not properties["action"]["enum"]:
+                return None
+        if tool.name == "email_send" and not settings.tool_available("email_send"):
             return None
         if tool.name == "youtube" and not settings.tool_available("play_video"):
             return None
@@ -366,6 +393,8 @@ class LiveDelegation:
             self._transcript = ""
         self._transcript = (self._transcript + delta)[-512:]
         self._transcript_at = now
+        if _FACE_ENROLL_REQUEST.search(self._transcript):
+            self._face_enroll_until = now + _FACE_ENROLL_WINDOW_S
         if isinstance(end, (int, float)):
             self._transcript_end_ms = end
 
@@ -525,8 +554,16 @@ class LiveDelegation:
             and not self._deps.sleep_requested
         )
 
+    def _heard(self, active: _Response) -> str:
+        """Return the caller's words behind this request, or "" when none are fresh."""
+        if active.request:
+            return active.request
+        return self._transcript if time.monotonic() - self._transcript_at <= _MAX_STILL_AGE_S else ""
+
     def _take_still_permission(self, active: _Response, *patterns: re.Pattern[str], follow_up: bool = False) -> bool:
-        request = active.request if active.request is not None else self._transcript
+        # The handler hands over "" when Live acted before the caption arrived
+        # (Solo), so an empty request means "not known", like None (D-070).
+        request = active.request or self._transcript
         if (
             self._transcript_at <= self._still_used_at
             or time.monotonic() - self._transcript_at > _MAX_STILL_AGE_S
@@ -591,12 +628,29 @@ class LiveDelegation:
             logger.info("Live NAS action=%s", args["action"])
         if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
             return {"status": "already_submitted", "instruction": "Do not retry this skip."}, None
-        if name in _STILL_TOOLS and not self._take_still_permission(active, _STILL_REQUEST):
+        # D-070. While the camera is streaming to Live the view already leaves
+        # the robot, so a still adds nothing to what the caller agreed to. The
+        # words are asked for only when sharing is off.
+        if name in _STILL_TOOLS and not (self._sharing() or self._take_still_permission(active, _STILL_REQUEST)):
             return {"error": "A fresh explicit caller request is required for a still picture."}, None
-        if name == "wifi" and args.get("confirm") is True:
+        if name == "youtube" and _SPEAKER_REQUEST.search(self._heard(active)):
+            logger.info("Live youtube: the caller named the robot's speaker; sent to music")
+            return {
+                "ok": False,
+                "error": "未執行。對方要的是你自己的喇叭，不是電視：改用 music，action=play，query 照原樣帶。",
+            }, None
+        if name == "face" and args.get("action") == "remember":
+            if _FACE_ENROLL_REQUEST.search(active.request or ""):
+                self._face_enroll_until = time.monotonic() + _FACE_ENROLL_WINDOW_S
+            if time.monotonic() >= self._face_enroll_until:
+                return {
+                    "error": "未執行。要對方親口說要你記住他（例如「記住我的臉」）才能登錄，請他再說一次。"
+                }, None
+        confirm_key = _confirm_key(name, args)
+        if confirm_key is not None and args.get("confirm"):
             # The read-back and the yes are two caller turns. An approval that
             # arrives in the delegation that asked for it is the model's own.
-            if self._armed.get(name) in (None, active.delegation_id):
+            if self._armed.get(confirm_key) in (None, active.delegation_id):
                 return {"error": "未執行。先把確認內容念給對方聽，等對方在下一句親口答應後才能確認。"}, None
         elif (
             name == "wifi"
@@ -676,14 +730,17 @@ class LiveDelegation:
             if not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
                 return {"error": "Still picture is not a JPEG."}, None
             result["image_attached"] = True
-        if name == "wifi" and args.get("action") != "status":
+        if name == "face" and result.get("status") == "saved":
+            # One request enrols one person.
+            self._face_enroll_until = 0.0
+        if confirm_key is not None:
             # The tool drops an unanswered read-back on every new request, so
             # this follows it: only the latest one can be answered.
             if result.get("status") == "needs_confirmation":
-                self._armed[name] = active.delegation_id
+                self._armed[confirm_key] = active.delegation_id
             else:
-                self._armed.pop(name, None)
-            if args.get("confirm") is not True:
+                self._armed.pop(confirm_key, None)
+            if name == "wifi" and args.get("confirm") is not True:
                 self._wifi_retry_until = time.monotonic() + _WIFI_RETRY_S
         return result, image
 

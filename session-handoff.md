@@ -1,3 +1,31 @@
+# Session handoff — 2027-01-01 (1.52.0 installed: speaker music, faces, looks, email and Drive writes)
+
+The owner reported that Reachy cannot play YouTube or music on its own speaker
+and asked for the older skills, faces and music named, to be checked and fixed.
+D-070 has the log of the visit, the causes and the changes.
+
+1.52.0 is installed, with no app running before or after; the robot is asleep.
+Two things changed on the robot: the app package, and one line of the instance
+`.env`, where `HANOVA_YTDLP_EXTRACTOR_ARGS` is commented out (copy beside it).
+That setting made every song search fail. `release-1520/` holds the 1.51.1
+wheel and a checked instance backup.
+
+Checked on the installed package with the app stopped: the tool list Live gets,
+one silent session with that list (accepted), the search fallback, and search
+plus fetch for six songs. Six seconds of one song were played through the
+daemon earlier, on 1.51.1, with no visit open.
+
+Nobody has spoken to 1.52.0. Ask the owner for:
+「用你的喇叭播 YouTube 的〈歌名〉」, then 「暫停」, 「繼續」, 「停」; 「你認得我嗎」;
+「記住我的臉，我叫〈名字〉」; 「這是什麼」 with an object in hand; and, if they want
+them, an email to their own address and one throwaway Drive file. Read the tool
+lines of that visit afterwards, not during it: SSH during a visit can cut its
+speech (D-065), and this session did that between 08:10 and 08:21 robot time.
+
+Open: yt-dlp on the robot is 2026.08.19 with no JavaScript runtime. It found
+and fetched six of six songs today and one fetch got a 403. A newer yt-dlp and
+a runtime are a dependency change and need the owner's word.
+
 # Session handoff — 2027-01-01 (1.51.1 installed, Reachy on a new home network)
 
 The owner took the robot to another place and it did not respond. It was

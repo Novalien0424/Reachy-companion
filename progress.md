@@ -5,6 +5,20 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.52.0 installed, nobody has spoken to it yet, 2027-01-01.** The owner could
+not get YouTube or music on Reachy's speaker. The visit's log showed the
+request going to the TV tool, which fails away from home, and the `music` call
+behind it refused by the busy media slot. Run on the robot, `play_music` itself
+could not find a song: the instance's YouTube client setting had gone stale.
+That line is commented out, and 1.52.0 retries without a stale setting, sends a
+YouTube request that names the speaker to `music`, offers faces while the
+camera streams with enrolment on the caller's words, no longer refuses a look
+when Live acts before the caption, and offers email and Drive writes behind a
+yes in a later request. Offline 2768 passed. On the robot: the tool list is
+accepted by a silent Live session, six of six songs were found and fetched, and
+the daemon played one for six seconds. See D-070 and the four `LIVE-1520-*`
+entries.
+
 **1.51.1 installed and a session opens, 2027-01-01.** 1.51.0 could not start a
 conversation on the robot: a read of webrtcbin's SCTP transport, added to learn
 the event limit, destroyed that object under the robot's GStreamer 1.26.2 and
@@ -244,6 +258,10 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
   cable). Report upstream once the pattern repeats.
 
 ## Next action
+
+Run the `LIVE-1520-*` sentences with the owner on 1.52.0 and read that visit's
+tool lines afterwards (D-070). Ask whether to upgrade yt-dlp and add a
+JavaScript runtime on the robot.
 
 Run `WIFI-1490-LEARN` with a phone hotspot when the owner asks: QR code, printed label, a refusal, a switch that works and one that
 fails. Check the robot-only items D-064 lists.

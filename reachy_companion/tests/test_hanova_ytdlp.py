@@ -265,6 +265,64 @@ def test_extractor_args_reach_search_and_download(monkeypatch, tmp_path):
         assert cmd[cmd.index("--extractor-args") + 1] == "youtube:player_client=android"
 
 
+def test_stale_extractor_args_fall_back_to_the_plain_command(monkeypatch, tmp_path):
+    """D-070: the configured client failed every search on the robot; the plain command worked.
+
+    The first failure is retried once without the setting, and the form that
+    worked is kept, so the next search and the download go straight to it.
+    """
+    seen = []
+
+    def fake_run(cmd, timeout_s):
+        seen.append("--extractor-args" in cmd)
+        if "--extractor-args" in cmd:
+            return _completed("", returncode=1, stderr="ERROR: Requested format is not available")
+        if "--skip-download" not in cmd:
+            (tmp_path / "dQw4w9WgXcQ.m4a").write_bytes(b"audio")
+        return _completed("dQw4w9WgXcQ\nA Song Title\n")
+
+    monkeypatch.setattr(ytdlp, "run_command", fake_run)
+    monkeypatch.setattr(ytdlp, "_skip_extractor_args", False)
+    monkeypatch.setattr(ytdlp, "normalize_loudness", lambda path: path)
+    monkeypatch.setenv("HANOVA_YTDLP_EXTRACTOR_ARGS", "youtube:player_client=android")
+    assert ytdlp.search("some song", 900)["ok"] is True
+    assert seen == [True, False]
+    assert ytdlp.search("another song", 900)["ok"] is True
+    assert ytdlp.download_audio("dQw4w9WgXcQ", tmp_path, transcode_mp3=False)["ok"] is True
+    assert seen == [True, False, False, False]
+
+
+def test_a_failure_in_both_forms_reports_the_first_and_keeps_the_setting(monkeypatch):
+    """When neither form works the configured one stays first; nothing is remembered."""
+    seen = []
+
+    def fake_run(cmd, timeout_s):
+        seen.append("--extractor-args" in cmd)
+        return _completed("", returncode=1, stderr="ERROR: offline")
+
+    monkeypatch.setattr(ytdlp, "run_command", fake_run)
+    monkeypatch.setattr(ytdlp, "_skip_extractor_args", False)
+    monkeypatch.setenv("HANOVA_YTDLP_EXTRACTOR_ARGS", "youtube:player_client=android")
+    assert ytdlp.search("some song")["ok"] is False
+    assert ytdlp.search("some song")["ok"] is False
+    assert seen == [True, False, True, False] and ytdlp._skip_extractor_args is False
+
+
+def test_an_empty_result_is_not_retried(monkeypatch):
+    """A search that ran and found nothing is an answer, not a fault of the setting."""
+    seen = []
+
+    def fake_run(cmd, timeout_s):
+        seen.append(cmd)
+        return _completed("")
+
+    monkeypatch.setattr(ytdlp, "run_command", fake_run)
+    monkeypatch.setattr(ytdlp, "_skip_extractor_args", False)
+    monkeypatch.setenv("HANOVA_YTDLP_EXTRACTOR_ARGS", "youtube:player_client=android")
+    assert ytdlp.search("some song")["ok"] is False
+    assert len(seen) == 1
+
+
 # --- native-container music downloads (latency work, 2026-08-22) -----------
 def test_download_audio_without_transcode_fetches_bestaudio(monkeypatch, tmp_path):
     """Music skips the mp3 re-encode: bestaudio lands in its native container."""

@@ -35,8 +35,11 @@ _DESCRIPTIONS = {
         "direction_requested matches; never claim vision from head."
     ),
     "face": (
-        "Local face identify for identity questions. Returns recognized (name and facts), unknown, ambiguous, no_face, "
-        "too_far or unavailable, with no picture. Speak returned names/facts exactly; never guess an identity."
+        "Faces, on the robot only. identify answers identity questions: recognized (name and facts), unknown, "
+        "ambiguous, no_face, too_far or unavailable, with no picture. Speak returned names/facts exactly; never guess "
+        "an identity. remember learns the one person in front under the name they gave, only when they ask to be "
+        "remembered (記住我的臉): ask the name first if missing, ask them to face you and hold still two seconds, then "
+        "call. saved means learned; on no_face, too_far or several people say what to change and try again."
     ),
     "memory": (
         "Across visits, quietly save one fact shared by the speaker (recognized person if known): ongoing plans first, "
@@ -49,7 +52,9 @@ _DESCRIPTIONS = {
         "For TV playback use youtube/nas; speaker playback use music."
     ),
     "music": (
-        "Play a song, artist or mood on the robot speaker with query; brief lead-in. Pause, resume and stop control both "
+        "Play a song, artist, mood, or the sound of a YouTube/online video on the robot's own speaker with query; "
+        "brief lead-in. Use it whenever the caller wants music or names your speaker (喇叭), even if they say YouTube; "
+        "it needs no TV and no home network. Pause, resume and stop control both "
         "speaker and TV even after failed play; act without preamble. Pause keeps position, resume continues, stop ends "
         "playback (replaying starts over). TV video requests use youtube/nas. Do not use for quiet conversation."
     ),
@@ -64,7 +69,8 @@ _DESCRIPTIONS = {
         "The body rests after playback."
     ),
     "youtube": (
-        "Search and play on the living-room TV for explicit YouTube, internet or public video (MV, trailer, show, how-to). "
+        "Search and play on the living-room TV, to be watched: explicit YouTube, internet or public video (MV, trailer, "
+        "show, how-to). On the robot's own speaker, sound only, or with no TV around, use music play with the same query. "
         "For family/place/trip/year/event video or 影片庫/NAS use nas first; after a NAS miss use YouTube only with consent. "
         "Audio only and playback pause/stop use music."
     ),
@@ -78,7 +84,16 @@ _DESCRIPTIONS = {
         "Generate a new AI image from the request and show it on the living-room TV. For videos or existing media use "
         "youtube/nas."
     ),
-    "drive": "List files in the user's configured Google Drive.",
+    "drive": (
+        "The user's configured Google Drive. list shows recent files. upload sends one photo from the robot's camera; "
+        "trash moves one listed file to the trash. upload and trash first return needs_confirmation with a summary: "
+        "relay it word for word and send confirm only after the caller's yes in a later turn."
+    ),
+    "email_send": (
+        "Send an email on request. The first call returns needs_confirmation with response_text naming recipients, "
+        "cc, subject and the whole body: say it exactly, then send confirm alone only after the caller's yes in a "
+        "later turn; what was read is what is sent. Without a clear yes, do not confirm."
+    ),
     "wifi": (
         "The robot's own Wi-Fi, only on request. scan takes a few photos and keeps the sharpest: a Wi-Fi QR code is "
         "read locally and returns needs_confirmation; otherwise photo_ready attaches the photo, so read the printed "
@@ -123,7 +138,12 @@ _PARAMETER_DESCRIPTIONS = {
         "keyword": "Match English word.",
         "screen": "For play: screen name, only when a result asked which.",
     },
-    "drive": {"action": "List cloud files."},
+    "face": {"name": "For remember: the name they gave."},
+    "drive": {
+        "action": "list, upload (camera photo) or trash.",
+        "confirm": "true only after the caller's yes in a later turn.",
+    },
+    "email_send": {"confirm": "true only after the caller's yes in a later turn; send it alone."},
     "wifi": {
         "action": "scan photographs the shown network; save stores it; join switches to a saved one; status reports.",
         "ssid": "Network name exactly as printed or listed.",

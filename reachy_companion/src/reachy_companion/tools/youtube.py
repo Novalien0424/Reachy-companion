@@ -33,7 +33,8 @@ class Youtube(Tool):
         "YouTube or the internet, or wants something public — an MV, a trailer, a show, a how-to — like "
         "「放周杰倫的 MV」, or agreed to YouTube after the 影片庫 had nothing. Do NOT use when: the user names "
         "the NAS or the 影片庫, or asks for a video of a place, a trip, a year or an event, or of the family — "
-        "that is nas, looked at first; or wants sound only — that is music. To pause or stop a video, use music."
+        "that is nas, looked at first; or wants sound only or names your own speaker — that is music, even when "
+        "they say YouTube. To pause or stop a video, use music."
     )
     parameters_schema: Dict[str, Any] = {
         "type": "object",

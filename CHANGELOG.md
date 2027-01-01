@@ -9,6 +9,15 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.52.0] — 2027-01-01 · Music from YouTube on Reachy's own speaker, and faces, looking, email and Drive work again
+
+- A song can be found again. A YouTube setting on the robot had gone stale and made every song search fail; the app now tries once more without it.
+- 「用你的喇叭播 YouTube 的…」 plays the sound on Reachy's speaker. Before, the word YouTube sent the request to the TV, which fails away from home, and the music request behind it was refused.
+- When the TV does not start a video, Reachy offers to play the sound itself.
+- 「你認得我嗎」 and 「記住我的臉」 work again. Both were unreachable while the camera streams, which is the whole visit.
+- Asking Reachy to look no longer fails when it acts before the caption of the request arrives.
+- Sending an email, and uploading to or trashing in Google Drive, are back. Each reads the action back and waits for a yes in the next sentence.
+
 ## [1.51.1] — 2027-01-01 · Reachy can hold a conversation again
 
 - 1.51.0 could not start a conversation on the robot at all. Reading one value from the media stack destroyed the object the connection needed. That read is gone.

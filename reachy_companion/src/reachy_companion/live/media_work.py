@@ -53,13 +53,14 @@ def _outcome(name: str, result: dict[str, Any]) -> str:
             if result.get("matched")
             else "已送出投放，還沒確認電視有播放。"
         )
+    speaker = "要不要改用我自己的喇叭播聲音？" if name == "youtube" else ""
     if result.get("status") == "tv_not_responding":
-        return "電視沒有回報指定影片正在播放。"
+        return "電視沒有回報指定影片正在播放。" + speaker
     if result.get("ask_user"):
         return "家庭影片庫沒有符合的影片，要改找 YouTube 嗎？"
     if result.get("ok") and result.get("status") == "casting":
         return "電視已回報指定影片開始播放。"
-    return "這次沒能確認影片開始播放。"
+    return "這次沒能確認影片開始播放。" + speaker
 
 
 class MediaWork:

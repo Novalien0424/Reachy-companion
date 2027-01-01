@@ -62,12 +62,45 @@ def run_command(cmd: list[str], timeout_s: int) -> subprocess.CompletedProcess[s
     )
 
 
-def _ytdlp_argv() -> list[str]:
+# D-070. Whether the configured `--extractor-args` are left out for the rest of
+# this process. The form that works follows YouTube, not this code:
+# `player_client=android` was the cure on 2026-08-22 and the fault on
+# 2027-01-01, when every search with it ended "Requested format is not
+# available" and the same search without it worked.
+_skip_extractor_args = False
+
+
+def _ytdlp_argv(*, plain: bool = False) -> list[str]:
     argv = [sys.executable, "-m", "yt_dlp"]
-    extractor_args = settings.ytdlp_extractor_args()
+    extractor_args = "" if plain else settings.ytdlp_extractor_args()
     if extractor_args:
         argv += ["--extractor-args", extractor_args]
     return argv
+
+
+def _run_ytdlp(args: list[str], timeout_s: int) -> subprocess.CompletedProcess[str]:
+    """Run one yt-dlp command; if it fails with the configured extractor args, try once without them.
+
+    The form that worked is kept for the process, so a setting that has gone
+    stale costs one failed attempt and not one per song. With no extractor args
+    configured this is a single run. Exceptions (a timeout) are the caller's.
+    """
+    global _skip_extractor_args
+    configured = bool(settings.ytdlp_extractor_args())
+    plain = _skip_extractor_args or not configured
+    proc = run_command(_ytdlp_argv(plain=plain) + args, timeout_s)
+    if proc.returncode == 0 or not configured:
+        return proc
+    other = run_command(_ytdlp_argv(plain=not plain) + args, timeout_s)
+    if other.returncode != 0:
+        return proc
+    _skip_extractor_args = not plain
+    logger.warning(
+        "yt-dlp failed %s the configured extractor args and worked %s them; keeping that form",
+        "without" if plain else "with",
+        "with" if plain else "without",
+    )
+    return other
 
 
 def search(query: str, max_duration_s: int | None = None) -> Dict[str, Any]:
@@ -82,7 +115,7 @@ def search(query: str, max_duration_s: int | None = None) -> Dict[str, Any]:
     # The Cast receiver resolves its own formats. Requiring a locally
     # downloadable stream rejects videos the YouTube app can play.
     video_options = ["--flat-playlist"] if max_duration_s is None else []
-    cmd = _ytdlp_argv() + video_options + [
+    args = video_options + [
         "--default-search",
         f"ytsearch{settings.ytdlp_search_n()}:",
         "--match-filter",
@@ -100,7 +133,7 @@ def search(query: str, max_duration_s: int | None = None) -> Dict[str, Any]:
     ]
     timeout_s = settings.ytdlp_timeout_s()
     try:
-        proc = run_command(cmd, timeout_s)
+        proc = _run_ytdlp(args, timeout_s)
     except subprocess.TimeoutExpired:
         return {"ok": False, "id": None, "title": None, "error": f"search timed out after {timeout_s}s"}
     except Exception as exc:  # noqa: BLE001
@@ -297,7 +330,7 @@ def download_audio(video_id: str, dest_dir: Path, *, transcode_mp3: bool = True)
             "--ffmpeg-location",
             str(ffmpeg),
         ]
-    cmd = _ytdlp_argv() + [
+    args = [
         f"https://www.youtube.com/watch?v={video_id}",
         *format_args,
         "--no-playlist",
@@ -311,7 +344,7 @@ def download_audio(video_id: str, dest_dir: Path, *, transcode_mp3: bool = True)
     ]
     timeout_s = settings.ytdlp_download_timeout_s()
     try:
-        proc = run_command(cmd, timeout_s)
+        proc = _run_ytdlp(args, timeout_s)
     except subprocess.TimeoutExpired:
         return {"ok": False, "path": None, "cached": False, "error": f"download timed out after {timeout_s}s"}
     except Exception as exc:  # noqa: BLE001

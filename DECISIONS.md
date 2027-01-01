@@ -3712,3 +3712,62 @@ The robot runs GStreamer 1.26.2 with PyGObject 3.46.0. Which of the two differs 
 **Why port 7860 fails over Tailscale, 2027-01-01** (the owner: "You should look why port failed, I need everything fixed"). The tailnet's access policy does not let the development Mac reach the robot on that port. The Mac's own Tailscale log says so for each try: `flow TCP … > …:7860 rejected due to acl`. Ports 22 and 8000 answer; 7860, 443 and unused ports all time out the same way, app running or not. The app and the robot are not involved: on the robot the page listens on every address. The 1.50.2 change that admits tailnet origins therefore cannot be reached from the Mac until the policy allows `tcp:7860` to the robot's tag. Whether the owner's phone, tablet or PC are allowed was not tested. The policy was not changed: the API token the owner's tooling uses for it is rejected as expired (HTTP 401), and a policy edit is the owner's to make. Until then `scripts/live_settings.py` reaches the page from the Mac through an SSH tunnel on the allowed port 22.
 
 **The robot's address in the tooling.** The ignored root `.env` held the home LAN address, which is wrong on another network. It now holds the robot's Tailscale address, which works at home and away, and the file is private to the user. A Tailscale name cannot be used there: the daemon answers `400 Untrusted Host header` to any host name that is not `.local`. The status helper runs again with no override.
+
+
+## D-070 — The skills Live withheld or refused work again: speaker music for a YouTube request, faces, stills, email and Drive writes (1.52.0, 2027-01-01)
+
+**The owner's words, 2027-01-01.** "Reachy now cannot play Youtube video/music on it own speaker you goota fix it". "Also you need to check all the old reachy skills like remembering faces and playing music ,fix all of them". "Youtube videos (the audio part) should play on its speaker when told so - gotta check what went wrong and ensure it fixed".
+
+**What the robot's log showed.** One visit on 1.51.1, 2027-01-01 from 08:05 robot time, on the new network (home probe: away). Tool names, outcomes and timings only; no request text is in the log.
+
+| Seen | Count | What it was |
+| --- | --- | --- |
+| `youtube` called, `play_video cast failed` 15 s and 12 s later | 2 | the TV tool was chosen for a YouTube request; away from home the cast cannot work |
+| `music` answered `in_progress` in 3 ms, 4 s after the second `youtube` call | 1 | the one media-job slot was held by the failing cast, so `play_music` never ran |
+| `play_music` reached in 72 h of log | 0 | the speaker path was never tried |
+| `face` error in 1 ms | 1 | see Faces below |
+| `camera` error in 1 to 27 ms (three more on 2026-12-29), `look_around` error in 1 ms | 5 | see Stills below |
+
+Then, with no visit open, the app's own `play_music` tool was run once on the robot in a separate process against the daemon (temporary cache, six seconds of sound, then stop):
+
+| Run | Result |
+| --- | --- |
+| With the instance settings as they were | `yt-dlp search exited 1`; the tool answered "no playable result" after 6.5 s |
+| The same search by hand, with and without `HANOVA_YTDLP_EXTRACTOR_ARGS=youtube:player_client=android` | with: exit 1, "Requested format is not available" for every candidate; without: exit 0, results in 8 s |
+| The tool with that one setting blanked | found, fetched 7.9 MB, the daemon (1.16.0) accepted the file: `playing` after 14.6 s; `stopped` on request |
+
+So the speaker path was broken twice over: the request did not reach `play_music`, and `play_music` could not have found a song. yt-dlp on the robot is 2026.08.19 and warns that it is old and that no JavaScript runtime is present; the plain command works today all the same.
+
+**Causes.**
+- *No song could be found.* The instance sets `HANOVA_YTDLP_EXTRACTOR_ARGS=youtube:player_client=android`, the cure for a YouTube refusal on 2026-08-22. That client now offers no format yt-dlp can take, so every full search fails. The TV path was moved to a metadata-only search on 2026-12-20, which is why `youtube` still found videos; the note of that day says "Music retains its existing download checks", and music was not run on the robot afterwards.
+- *YouTube on the speaker.* Nothing told the backend that a YouTube request for the robot's own speaker is `music`: both descriptions sent the word YouTube to the TV tool. A `music` call in the same delegation as a pending cast is refused by `MediaWork.run` by design.
+- *Faces.* D-051 withheld enrolment. The bridge also hid the whole `face` tool while the camera streams, and since D-056 the household robot streams for the whole visit. So in normal use neither `identify` nor `remember` could run.
+- *Stills.* `_take_still_permission` used the caption only when the handler's request was `None`. The handler never gives `None`: it gives `""` whenever Live acts before the caption arrives, which is the usual case in Solo. The rail then searched an empty string and refused. The offline tests passed because their bridge had no request callback.
+- *Email and Drive writes.* Withheld by D-051 "until the associated local controls are ready".
+
+**Decisions.**
+- `hanova.ytdlp` runs a search or a download with the configured extractor args and, if that exits non-zero, once more without them; the form that worked is kept for the process. A search that ran and found nothing is not retried. The working value follows YouTube, so the code no longer depends on the setting being current.
+- On the robot the setting is commented out in the instance `.env` (a copy is beside it as `.env.bak-<time>-ytdlp-extractor-args`; no other line changed). This needs no new wheel: on the installed 1.51.1 the app's own search then found a song in 7.5 s.
+- `music` is the tool for a song and for the sound of a YouTube video on the robot's speaker; the Live descriptions and the backend prompt say so, and the `youtube` description names the speaker case. The Realtime `music` description is unchanged: its 2026-10-30 rule keeps the word YouTube out of it. When the caller's words name the speaker (喇叭, 你自己播, 只要聲音, 不要用電視, "your speaker", "audio only") a `youtube` call is refused before anything is searched or cast, with the instruction to call `music play` with the same query. A cast that fails now ends with the offer to play the sound on the speaker. The one-job slot is unchanged.
+- `face` is offered while the camera streams, with both actions. Recognition and enrolment still run on the robot and no recognition buffer goes to Live; what changes is that a name can now be spoken in a visit whose video OpenAI already receives. `remember` runs only if the caller used a remembering word (記住, 記得, 認得, 認識, 臉, remember, face …) in this request or in the 90 s before it, so the name can come in the next sentence; a save closes the window.
+- A still needs no words while the camera is streaming: the view already leaves the robot. With sharing off the words are still required, and an empty request now falls back to the caption.
+- `email_send` and Drive `upload` and `trash` are offered. Each already parks its action and acts only on `confirm` (`hanova.confirm`, D-018). The bridge adds the rule Wi-Fi has had since D-064: the confirming call must come in a later delegation than the read-back, so the backend cannot answer its own question. A confirm with no read-back behind it does nothing.
+- Still withheld: extra MCP tools that are not in the core list.
+
+**What this gives up.** The D-051 plan said to stop sharing before enrolment. On a robot that streams all visit that made face memory unreachable; the owner asked for it back. Anyone in earshot in Solo can ask for an email; the read-back and the later yes are the control, as they were before Live.
+
+**Not changed, seen in the same log.** One `play_emotion` was blocked because Live delegated twice on one utterance and the guard admits one delegation per utterance. That is the turn guard working as designed.
+
+**Evidence.** Offline: full suite 2768 passed, 30 skipped; ruff and mypy clean. New cases: `tests/test_hanova_ytdlp.py` (the stale setting falls back, both forms failing keeps the setting, an empty result is not retried), `tests/test_live_skill_matrix.py` (a YouTube request that names the speaker reaches `music` and casts nothing; `identify` and `remember` while streaming; enrolment refused without the caller's words; a still when Live acted before the caption; the real email and Drive tools wait for a later yes), `tests/test_live_delegation.py` (a confirm in the delegation that asked is refused, in the next it runs, a second one has nothing behind it). On the robot: the table above; the search and the six seconds of sound are the only things run there, and the temporary files were removed.
+
+**Installed Companion 1.52.0 on Wireless, 2027-01-01,** on the owner's word ("go ahead and ensure you commit and push"), with no app running before or after; the robot stayed asleep. The first attempt to copy the wheel had been refused by the session's permission check and waited for that word. Wheel SHA-256 `c00ccef60dc1ffc4d855c2eb616fd5ea9745d1da7c2870fc41cf457ac6e25850`, the same on the robot. The dependency plan named the app package alone; `pip check` shows only the known mediapipe and protobuf mismatch. Six changed source files have the same hashes installed as in the tree. `~/.local/state/reachy-companion/release-1520/` holds the 1.51.1 wheel for rollback and a private instance backup of 13 files; after the install the only file that differs from it is `.env`, by the one commented line. The development Mac that had made the earlier releases had a clean tree at the same commit, and nobody else was logged in to the robot.
+
+**Checks on the installed package, same hour, app stopped, no microphone, camera, speaker or motor.**
+- The configured registry offers 20 tools to Live with the camera streaming and 20 with it paused: `face` with `identify` and `remember`, `drive` with `list`, `trash` and `upload`, `email_send`, and the rest as before.
+- One silent Live session opened with exactly that tool configuration: `session.started` at 4.9 s and no error event in the five seconds after it. OpenAI accepts the new list.
+- With the stale client setting forced on for one process, the search failed with it, worked without it and logged `yt-dlp failed with the configured extractor args and worked without them`. The fetch that followed in that run failed once with a 403 from YouTube.
+- The app's own search and fetch for six different songs with the instance settings: six of six, 6 to 7.5 s to find and 4 to 5.5 s to fetch.
+
+**Not verified.** Everything by voice: which tool the backend picks for a spoken request, the read-backs, face enrolment in the room, how the microphone behaves while music plays. No email was sent and no Drive file was touched. The one 403 above: yt-dlp on the robot is 2026.08.19 and has no JavaScript runtime, which it warns will cost formats; 2026.12.12 is current. A newer yt-dlp and a runtime are a dependency change in the shared apps environment and wait for the owner's word. `draw_picture` is not in the Live list on the robot as configured away from home; it was not in this work.
+
+**During the diagnosis** the robot's log was read over SSH several times while a visit was open. D-065 found that a login and a wide journal search can be heard as cut speech; if that visit sounded broken between 08:10 and 08:21 robot time, this is the likely cause. No SSH was opened again until the app had stopped.

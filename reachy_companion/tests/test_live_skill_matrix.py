@@ -188,6 +188,7 @@ async def test_real_config_and_invalid_arguments(session):
         "nas",
         "draw_picture",
         "drive",
+        "email_send",
         "media_task",
     }
     assert set(session.specs) == names
@@ -195,16 +196,25 @@ async def test_real_config_and_invalid_arguments(session):
         assert "permitted schema" in (await session.invoke(name, {"unexpected": True}))["error"], name
     assert "error" in await session.invoke("media_task", {"action": "invalid"})
     for name, args in (
-        ("face", {"action": "remember", "name": "Test"}),
-        ("drive", {"action": "trash", "file_id": "test-id"}),
+        ("face", {"action": "forget", "name": "Test"}),
+        ("drive", {"action": "delete", "file_id": "test-id"}),
         ("home_control", {"action": "turn_on", "target": "not-allowed"}),
         ("set_conversation_mode", {"mode": "invalid"}),
         ("dance", {"action": "play", "repeat": "2"}),
         (WEB, {"query": "test", "max_results": 11}),
     ):
         assert "permitted schema" in (await session.invoke(name, args))["error"]
-    for name in ("email_send", "wait_for_user", "summarize_conversation"):
+    for name in ("wait_for_user", "summarize_conversation"):
         assert "error" in await session.invoke(name, {})
+    # A yes nobody was asked for, and an enrolment nobody asked for, do nothing.
+    for name, args in (
+        ("email_send", {"confirm": True}),
+        ("drive", {"action": "trash", "confirm": True}),
+        ("drive", {"action": "upload", "confirm": True}),
+        ("face", {"action": "remember", "name": "Test"}),
+    ):
+        assert "未執行" in (await session.invoke(name, args))["error"], name
+    session.deps.face_recognizer.enroll.assert_not_called()
     session.deps.reachy_mini.media.get_frame_jpeg.assert_not_called()
     session.deps.movement_manager.queue_move.assert_not_called()
     assert session.claim.call_count == session.sequence
@@ -230,6 +240,23 @@ async def test_camera_and_look_around(session):
 
 
 @pytest.mark.asyncio
+async def test_a_still_when_live_acted_before_the_caption(session):
+    """The handler's empty request falls back to the caption, and streaming needs no words (D-070)."""
+    args = {"question": "what is there?"}
+    session.bridge._request = lambda: ""  # what the handler hands over before the caption lands
+    assert await session.invoke("camera", args, "幫我拍一張照") == {"image_attached": True}
+    assert "error" in await session.invoke("camera", args)
+    session.sharing = True
+    session.refresh()
+    assert "explicitly requested by the caller" not in session.bridge._available_spec(
+        delegation.get_tools()["camera"]
+    )["description"]
+    assert await session.invoke("camera", args) == {"image_attached": True}
+    assert (await session.invoke("look_around", {"direction": "left", **args}))["image_attached"] is True
+    assert session.deps.reachy_mini.media.get_frame_jpeg.call_count == 3
+
+
+@pytest.mark.asyncio
 async def test_face_recognition(session):
     """The local recognizer result preserves its identity envelope and includes no image."""
     recognizer = session.deps.face_recognizer
@@ -240,10 +267,31 @@ async def test_face_recognition(session):
     assert result["known_facts"] == [] and session.deps.current_person == "Test Person"
     recognizer.identify.assert_called_once()
     assert all(e.get("item", {}).get("type") != "message" for e in session.events)
+    # D-070: the household robot streams its camera all visit, and faces still work.
     session.sharing = True
     session.refresh()
-    assert "face" not in session.specs and "error" in await session.invoke("face", {"action": "identify"})
-    recognizer.identify.assert_called_once()
+    assert session.specs["face"]["parameters"]["properties"]["action"]["enum"] == ["identify", "remember"]
+    assert (await session.invoke("face", {"action": "identify"}))["status"] == "recognized"
+    assert recognizer.identify.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_face_enrolment_needs_the_callers_words(session, monkeypatch):
+    """`remember` runs on the local recognizer once the caller asked to be remembered (D-070)."""
+    monkeypatch.setattr(_mod("remember_face"), "save_snapshot", MagicMock())
+    recognizer = session.deps.face_recognizer
+    record = SimpleNamespace(id="rec-1", name="小明", embeddings=[1, 2, 3])
+    recognizer.enroll.return_value = (record, MagicMock())
+    args = {"action": "remember", "name": "小明"}
+    assert "未執行" in (await session.invoke("face", args, "今天天氣怎麼樣"))["error"]
+    recognizer.enroll.assert_not_called()
+    assert await session.invoke("face", args, "我是小明，記住我的臉") == {"status": "saved", "name": "小明", "samples": 3}
+    assert recognizer.enroll.call_count == 3 and recognizer.enroll.call_args.args[1] == "小明"
+    # One request enrols one person: the window closed with the save.
+    assert "未執行" in (await session.invoke("face", args))["error"]
+    # The name can arrive in the next sentence, which has no enrolment word in it.
+    await session.bridge.handle({"type": "session.input_transcript.delta", "delta": "以後要認得我喔"})
+    assert (await session.invoke("face", args, "我叫小明"))["status"] == "saved"
 
 
 @pytest.mark.asyncio
@@ -337,6 +385,54 @@ async def test_music_and_media_status(session, monkeypatch):
         assert await session.invoke("music", {"action": action}) == {"ok": True, "status": status, status: ["speaker"]}
     for method in (player.pause_by_user, player.resume_by_user, player.stop):
         method.assert_awaited_once_with(session.deps)
+
+
+@pytest.mark.asyncio
+async def test_youtube_on_the_robots_speaker_goes_to_music(session, monkeypatch):
+    """Naming the speaker sends a YouTube request to music; nothing is cast (D-070)."""
+    video, play = _mod("play_video"), _mod("play_music")
+    cast = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(video, "ha_run_script", cast)
+    monkeypatch.setattr(video, "home_state", AsyncMock(return_value=video.HOME))
+    search = MagicMock(return_value={"ok": True, "id": "track", "title": "Test track"})
+    monkeypatch.setattr(video.ytdlp, "search", search)
+    for words in ("用你的喇叭播 YouTube 的周杰倫", "YouTube 找周杰倫，不要用電視", "play it on your own speaker"):
+        result = await session.invoke("youtube", {"query": "周杰倫"}, words)
+        assert result["ok"] is False and "music" in result["error"], words
+    search.assert_not_called()
+    cast.assert_not_awaited()
+    assert not session.bridge.media.busy
+    path = session.deps.instance_path / "sample.m4a"
+    monkeypatch.setattr(play.ytdlp, "download_audio", MagicMock(return_value={"ok": True, "path": str(path)}))
+    player = SimpleNamespace(play=AsyncMock(return_value={"ok": True, "status": "playing", "title": "Test track"}))
+    monkeypatch.setattr(play, "PLAYER", player)
+    result = await session.invoke("music", {"action": "play", "query": "周杰倫"}, "用你的喇叭播 YouTube 的周杰倫")
+    assert result["status"] == "playing"
+    player.play.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_email_and_drive_writes_wait_for_a_later_yes(session, monkeypatch):
+    """The real gated tools read back first and act only on a yes in a later request (D-070)."""
+    mail, trash = _mod("email_send"), _mod("drive_trash")
+    send = MagicMock()
+    monkeypatch.setattr(mail.gmail_smtp, "send_mail", send)
+    envelope = {"to": "friend@example.com", "subject": "Hello", "body": "See you at six."}
+    asked = await session.invoke("email_send", envelope, "幫我寄信")
+    assert asked["status"] == "needs_confirmation" and "friend@example.com" in asked["response_text"]
+    send.assert_not_called()
+    sent = await session.invoke("email_send", {"confirm": True}, "好，寄出")
+    assert sent.get("ok") is True
+    send.assert_called_once()
+    assert "See you at six." in [*send.call_args.args, *send.call_args.kwargs.values()]
+    monkeypatch.setattr(trash.gdrive, "get_file", MagicMock(return_value={"id": "f1", "name": "old.txt"}))
+    remove = MagicMock(return_value={"id": "f1"})
+    monkeypatch.setattr(trash.gdrive, "set_trashed", remove)
+    asked = await session.invoke("drive", {"action": "trash", "file_id": "f1"}, "把 old.txt 丟掉")
+    assert asked["status"] == "needs_confirmation" and "old.txt" in asked["summary"]
+    remove.assert_not_called()
+    assert (await session.invoke("drive", {"action": "trash", "confirm": True}, "對")).get("ok") is True
+    remove.assert_called_once_with("f1", True)
 
 
 @pytest.mark.asyncio

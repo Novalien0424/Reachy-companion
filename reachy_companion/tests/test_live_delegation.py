@@ -127,9 +127,9 @@ async def test_config_exposes_only_permitted_registry_tools(monkeypatch):
     )
     config = fixture.config
     specs = {spec["name"]: spec for spec in config["tools"]}
-    assert set(specs) == {"drive", "face", "head", "camera"}
-    assert specs["drive"]["parameters"]["properties"]["action"]["enum"] == ["list"]
-    assert specs["face"]["parameters"]["properties"]["action"]["enum"] == ["identify"]
+    assert set(specs) == {"drive", "face", "head", "camera", "email_send"}
+    assert specs["drive"]["parameters"]["properties"]["action"]["enum"] == ["list", "trash", "upload"]
+    assert specs["face"]["parameters"]["properties"]["action"]["enum"] == ["identify", "remember"]
     assert all(spec["type"] == "function" for spec in specs.values())
     assert config["model"] == "gpt-6-luna"
     assert config["include_input_audio"] is False and config["parallel_tool_calls"] is False
@@ -183,7 +183,7 @@ async def test_recheck_permissions_at_execution(monkeypatch, change):
 
 @pytest.mark.asyncio
 async def test_write_action_cannot_reach_original_family(monkeypatch):
-    """Confirmation-sensitive family actions remain inaccessible."""
+    """A yes nobody was asked for and an enrolment nobody asked for reach no tool (D-070)."""
     monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
     fixture = Fixture(monkeypatch, Drive(), Face(), face_recognizer=MagicMock(), camera_enabled=True)
     await fixture.start()
@@ -868,4 +868,50 @@ async def test_a_tool_output_longer_than_the_channel_is_replaced_by_a_short_erro
         await asyncio.sleep(0.01)
 
     assert "too long" in fixture.outputs()[0]["error"]
+    await fixture.bridge.shutdown()
+
+
+class ConfirmTool(FakeTool):
+    """A gated tool: the first call asks, `confirm` acts."""
+
+    def __init__(self, name):
+        """Accept the one argument a confirming call carries."""
+        super().__init__(name)
+        self.parameters_schema = {"type": "object", "properties": {"confirm": {"type": "boolean"}}}
+
+    async def __call__(self, deps, **kwargs):
+        """Ask on the first call and act on the confirming one."""
+        self.calls.append(kwargs)
+        return {"ok": True, "status": "sent"} if kwargs.get("confirm") else {"status": "needs_confirmation"}
+
+
+@pytest.mark.asyncio
+async def test_email_yes_must_come_in_a_later_delegation(monkeypatch):
+    """The backend cannot answer its own read-back; the caller's next request can (D-070)."""
+    monkeypatch.setattr(delegation.settings, "tool_available", lambda name: True)
+    tool = ConfirmTool("email_send")
+    fixture = Fixture(monkeypatch, tool)
+    await fixture.start()
+    await fixture.call("email_send", "c1")
+    await fixture.call("email_send", "c2", arguments='{"confirm":true}')
+    await fixture.done()
+    asked, refused = fixture.outputs()
+    assert asked == {"status": "needs_confirmation"} and "未執行" in refused["error"]
+    assert tool.calls == [{}]
+    await fixture.response("response.created", response={"id": "r1b"})
+    await fixture.done(rid="r1b")
+    fixture.events.clear()
+    await fixture.start("d2", "r2")
+    await fixture.call("email_send", "c3", "d2", arguments='{"confirm":true}')
+    await fixture.done("d2", "r2")
+    assert fixture.outputs() == [{"ok": True, "status": "sent"}]
+    assert tool.calls == [{}, {"confirm": True}]
+    # The yes is spent: a second confirm has no read-back behind it.
+    await fixture.response("response.created", "d2", response={"id": "r2b"})
+    await fixture.done("d2", "r2b")
+    fixture.events.clear()
+    await fixture.start("d3", "r3")
+    await fixture.call("email_send", "c4", "d3", arguments='{"confirm":true}')
+    await fixture.done("d3", "r3")
+    assert "未執行" in fixture.outputs()[0]["error"] and len(tool.calls) == 2
     await fixture.bridge.shutdown()
