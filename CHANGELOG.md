@@ -9,6 +9,12 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.51.1] — 2027-01-01 · Reachy can hold a conversation again
+
+- 1.51.0 could not start a conversation on the robot at all. Reading one value from the media stack destroyed the object the connection needed. That read is gone.
+- The size limit for a picture is now the 64 KiB the robot really sends, whatever the other end allows.
+- `python -m reachy_companion.live.probe` opens one silent test session on the robot, so an install can be checked without waking anyone.
+
 ## [1.51.0] — 2027-01-01 · Reachy no longer goes silent after a look, and GPT-Live decides when to speak
 
 - Asking Reachy to look somewhere no longer leaves it silent for the rest of the visit. The picture is made small enough for the connection before it is sent.

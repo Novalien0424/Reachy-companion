@@ -1,3 +1,27 @@
+# Session handoff — 2027-01-01 (1.51.1 installed, Reachy on a new home network)
+
+The owner took the robot to another place and it did not respond. It was
+reachable; 1.51.0 itself could not open a Live session. D-069 has the cause
+(reading webrtcbin's SCTP transport from Python destroys it on the robot), the
+experiments, and the measured event limit: 65536 bytes, set by the robot's
+GStreamer, although OpenAI's answer allows 1 GiB.
+
+1.51.1 is installed and the app was started for a real check on the owner's
+word: the session opened and the wake greeting played. Nobody spoke to it; it
+took no user turn in five minutes and slept. A synthesized question fed into a
+silent session was heard and answered. Ask the owner to speak to it, then read `Live input`, `Live still
+reduced` and `Live speech withheld` lines. The room checks of D-068 are all
+still open.
+
+After an install that touches the Live transport, run
+`/venvs/apps_venv/bin/python -m reachy_companion.live.probe` on the robot with
+the app stopped. Unit tests on the Mac cannot show this class of fault: its
+GStreamer does not have it.
+
+A new home network is saved on the robot and it is on it now; the phone tether
+stays saved. The settings page did not answer on port 7860 over the tailnet
+address; not examined.
+
 # Session handoff — 2027-01-01 (1.51.0 installed)
 
 The owner reported that Reachy stops responding. One visit on 1.50.2 was read

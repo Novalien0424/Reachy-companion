@@ -96,14 +96,33 @@ def test_bytes_that_are_no_picture_are_refused() -> None:
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
-        ("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=max-message-size:262144\r\n", (262144, "answer")),
+        ("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=max-message-size:20000\r\n", (20000, "answer")),
         ("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n", (65536, "default")),
-        ("v=0\r\na=max-message-size:0\r\n", (16 * 1024 * 1024, "answer")),
+        # What OpenAI answered on 2027-01-01, while the robot refused a 70 KB event itself.
+        ("v=0\r\na=max-message-size:1073741823\r\n", (65536, "local")),
+        ("v=0\r\na=max-message-size:0\r\n", (65536, "local")),
     ],
 )
 def test_the_channel_limit_comes_from_the_answer(answer: str, expected: tuple[int, str]) -> None:
-    """An answer that names no size means 64 KiB; zero means any size."""
-    peer = transport.LivePeer.__new__(transport.LivePeer)
-    peer.peer = None
+    """Never more than the robot's own media stack sends, whatever the answer allows."""
+    assert transport.LivePeer._message_limit(answer) == expected
 
-    assert peer._message_limit(answer) == expected
+
+def test_reading_the_limit_never_asks_the_media_stack() -> None:
+    """Asking webrtcbin for its SCTP transport at this point kept the channel shut on the robot (D-069)."""
+    touched: list[str] = []
+
+    class Untouchable:
+        def __getattr__(self, name: str) -> object:
+            touched.append(name)
+            raise AttributeError(name)
+
+    peer = transport.LivePeer.__new__(transport.LivePeer)
+    peer.g, peer.rtc, peer.sdp = transport._gst()
+    peer.peer = Untouchable()
+    peer._command = lambda name, value: None  # type: ignore[method-assign]
+
+    peer.answer("v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=max-message-size:1000\r\n")
+
+    assert peer.max_message_bytes == 1000
+    assert touched == []

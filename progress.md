@@ -5,7 +5,16 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.51.0 installed, no conversation on it yet, 2027-01-01.** On 1.50.2 the owner found
+**1.51.1 installed and a session opens, 2027-01-01.** 1.51.0 could not start a
+conversation on the robot: a read of webrtcbin's SCTP transport, added to learn
+the event limit, destroyed that object under the robot's GStreamer 1.26.2 and
+the data channel never opened. 1.51.1 reads the limit from the answer text and
+caps it at the 65536 bytes the robot really sends. The shipped probe passes on
+the robot, the app started and the wake greeting played. No spoken exchange has
+been observed yet. A new home Wi-Fi network was saved and joined at the owner's
+request. See D-069 and `LIVE-1511-SESSION-OPENS`.
+
+**1.51.0, 2027-01-01 (could not open a session; see above).** On 1.50.2 the owner found
 Reachy going silent. The log shows a `look_around` picture refused by the Live
 data channel and the request left open. 1.51.0 fits a still to the channel and
 reports a result that cannot be sent. By the owner's rule GPT-Live now decides

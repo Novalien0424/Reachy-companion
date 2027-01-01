@@ -3649,7 +3649,7 @@ Not changed, with the reason:
 
 **Not established.** The exact limit of OpenAI's answer and the text of the refused send were not captured; the old code discarded both. The new log lines record them on the next visit. A local two-peer reproduction with GStreamer 1.28 did not negotiate and was dropped. That the server keeps a session quiet while a delegation is unanswered is an inference from the log, not something the guides state.
 
-**Decision, the still.**
+**Decision, the still.** (The first item was wrong on the robot and is replaced by D-069.)
 - `LivePeer.answer` reads the limit: from the SCTP transport if it exposes one, else from `a=max-message-size` in the answer, else 65536. It is logged as `Live data channel limit bytes=… source=…`.
 - `live/stills.py` re-encodes a still that does not fit, with the GStreamer the transport already loads: quality 70 then 50 at full size, then 960, 640 and 480 pixels wide. No new dependency. A still that fits is not touched. One that fits at no step is reported to the backend as too large.
 - A tool output longer than the channel is replaced by a short error.
@@ -3664,3 +3664,47 @@ Not changed, with the reason:
 **Installed Companion 1.51.0 on Wireless, 2027-01-01,** on the owner's word ("when verificatino done, go deploy to reachy immediately ad commit push"), with the app stopped before and after. Wheel SHA-256 `ab405dab3f5a6d93c937c2503a82bf05b62de400e5b5a808c91cf85652b19d45`. Only the app package changed. The 1.50.2 wheel and a fresh private instance backup, 13 files and no difference from the live instance, are in `~/.local/state/reachy-companion/release-1510/`. On the robot's GStreamer 1.26.2 the installed package reduced a worst-case 1280×720 still from 617 KB to 44 KB, inside the 48 KB a 64 KiB channel leaves, in 268 ms off the event loop. The status helper reports matching sources and wheel. Motors disabled.
 
 **Not verified.** No conversation has run on 1.51.0: no look, no still, and the new speaking rule has not been heard in the room.
+
+## D-069 — 1.51.0 could not open a conversation on the robot: reading the SCTP transport destroyed it (1.51.1, 2027-01-01)
+
+**The owner's words, 2027-01-01.** "Right now reachy is on a new environment and probably through tailscale with Wifi tether to my phone, please try to reach, it does not respond". Then: "DO RCA then make the fix correct , I auth you to wake robot to do REAL check and connection".
+
+**What happened.** The robot was reachable and the daemon healthy. The app had started at boot on 1.51.0, the first start of that version. Every Live attempt got its SDP answer and then logged `Live startup timed out` twelve seconds later; after five minutes without a session the app slept and stopped. The network was not the cause: the robot had internet, UDP and a verified TLS answer from OpenAI on the phone tether.
+
+**Cause.** 1.51.0 added one read in `LivePeer.answer`: `peer.get_property("sctp-transport").get_property("max-message-size")`, to learn the event limit (D-068). On the robot that read destroys the transport object. webrtcbin hands the object to Python holding a single reference; when the Python variable goes out of scope the object is freed while webrtcbin still uses it. webrtcbin then never learns that the SCTP association came up, so the data channel stays closed, no `session.started` arrives and the session times out.
+
+**Evidence, all on the robot with the app stopped, 2027-01-01.** Each row is one silent session or one offline check; no microphone, camera, speaker or motor.
+
+| Check | Result |
+| --- | --- |
+| 1.51.0 as installed | ICE connected in 0.4 s, DTLS connected, channel never opened, no `session.started` in 30 s |
+| Same code, answer applied as 1.50.2 did (no read) | channel open and `session.started` 0.6 s after the answer |
+| The read, then Python lets the object go (offline, offer only) | reference count 1 at the read; the object's finalizer ran while webrtcbin was alive |
+| The read, but the object is kept | `session.started` in 3.0 s |
+| The read twice in one process | segmentation fault |
+| Same offline check on the development Mac (GStreamer 1.28.10, PyGObject 3.50.2) | reference count 2, object not destroyed |
+
+The robot runs GStreamer 1.26.2 with PyGObject 3.46.0. Which of the two differs from the Mac's pair was not isolated; the fix does not depend on it.
+
+**Second finding: the real event limit.** OpenAI's answer names `a=max-message-size:1073741823`. The robot's GStreamer still refuses, locally, any event above 65536 bytes: 60 KB events were sent and answered, 70 KB to 1.5 MB were refused before leaving the robot. So the `look_around` hang of D-068 was the robot's own media stack refusing the still, not OpenAI. Trusting the answer's figure would have sent stills unreduced and had every one refused.
+
+**Why it was released.** The tests for the limit set the peer to `None`, so the read never ran, and on the Mac it is harmless anyway. No real session was opened with the new wheel before or after the install: D-068 lists "no conversation has run on 1.51.0" under not verified, and that check would have shown the fault in two seconds.
+
+**Decisions.**
+- `LivePeer._message_limit` reads the answer's text and nothing else. It returns the answer's figure when that is 65536 or less, and 65536 otherwise (`source=local`, or `default` when the answer names none).
+- No code reads an object out of webrtcbin during setup. `tests/test_live_stills.py` fails if the answer step touches the peer.
+- `python -m reachy_companion.live.probe` ships in the package. It opens one silent session with the conversation's own `LivePeer`, waits for `session.started`, sends one event of the largest allowed size and exits 0 only if both worked. The release procedure runs it on the robot after any install that touches the Live transport. It costs a few seconds of a session and prints no address, key or session text.
+
+**Evidence for the fix.** Offline: full suite 2759 passed, 31 skipped; ruff and mypy clean; the guard test fails against the 1.51.0 read. On the robot, before any install, the probe run against the fixed `transport.py`: `event limit 65536`, `session started` at 2.2 s, an event of 64512 bytes sent.
+
+**Wi-Fi, same session.** At the owner's request a new home network was saved through `wifi_profiles.save` and joined through `wifi_profiles.switch`, which reported `switched` in 8 s with the internet check passed. It is set to join automatically and was the most recently used profile afterwards. The first name given differed in letter case from the real network and was removed. The name and password are not recorded here. This is the first join made with the 1.49.0 code path on the robot; it was run from a shell, not by voice, so `WIFI-1490-LEARN` stays unverified.
+
+**Installed Companion 1.51.1 on Wireless, 2027-01-01,** on the owner's word ("I auth you to DO ALL direct fix"), with the app stopped. Wheel SHA-256 `f2bed49a1ee3172142c10cdf586176a2fc62c6a9507edbbaaa0a3a1d2a40b5c1`. Only the app package changed; `pip check` shows only the known mediapipe and protobuf mismatch. The 1.50.2 and 1.51.0 wheels and a fresh private instance backup, 13 files and no difference from the live instance, are in `~/.local/state/reachy-companion/release-1511/`. 1.50.2 is the version to roll back to; 1.51.0 cannot hold a conversation. The status helper, pointed at the robot's tailnet address, reports installed and checkout 1.51.1 with matching sources and wheel.
+
+**Real check, 2027-01-01, on the owner's word ("I auth you to wake robot to do REAL check and connection").**
+- Probe on the installed package, three runs with the app stopped: `session started` at 2.9 s, 3.5 s and 1.7 s, each with a 64512-byte event sent.
+- The app was started through the daemon at 07:30:06 robot time. It woke the robot, logged `Live data channel limit bytes=65536 source=local` at 07:30:19 and `Live session started` at 07:30:20. The wake greeting reached playback at 07:30:25 and the SDK speaker received it.
+- Nobody was asked to speak to the robot. In the 310 s session its own voice detector fired 55 times and Live took no user turn; earlier sessions took a turn for 40 to 70 percent of such triggers. Nothing was withheld and no warning or error was logged. Microphone packets went out at 62.2 a second, the same rate as the four working sessions before it. After five minutes without a turn the app slept and stopped, as designed.
+- To separate the room from the link, a synthesized spoken question was fed into one silent session on the installed package through `LivePeer.audio` (no microphone, no speaker): Live returned its transcript, answered it correctly in text and sent 1.3 s of voiced audio. So Live hears and answers through this transport. Whether the 55 triggers were speech meant for the robot is not known.
+
+**Not verified.** A person's spoken exchange on 1.51.1 through the robot's microphone and speaker, a look with a still, and everything D-068 lists. The app's settings page did not answer on port 7860 over the tailnet address while the app was running (the connection timed out, as it does for a closed port, so something drops it before the app); the cause was not looked into and `SETTINGS-1502-TAILNET` stays unverified.

@@ -21,8 +21,10 @@ OUTPUT_RATE = 24000
 # Decoded 20 ms packets allowed to wait for a busy conversation loop: 1.5 s.
 # At 20 a 0.6 s stall cost 0.2 s of speech outright.
 _MAX_PENDING_AUDIO = 75
-_DEFAULT_MESSAGE_BYTES = 65536
-_UNLIMITED_MESSAGE_BYTES = 16 * 1024 * 1024
+# The most one data-channel event may carry. It is the RFC 8841 default, and
+# it is also all the robot's GStreamer sends whatever the answer allows:
+# measured on 1.26.2, an answer naming 1 GiB and a 70 KB event refused (D-069).
+_MAX_MESSAGE_BYTES = 65536
 
 # No live sources here. Camera is idle until the app explicitly feeds a frame.
 _PIPELINE = """
@@ -217,17 +219,20 @@ class LivePeer:
         self.max_message_bytes, source = self._message_limit(sdp)
         logger.info("Live data channel limit bytes=%d source=%s", self.max_message_bytes, source)
 
-    def _message_limit(self, sdp: str) -> tuple[int, str]:
-        """Read the event size the server accepts. An answer that names none means 64 KiB (RFC 8841)."""
-        with contextlib.suppress(Exception):
-            agreed = self.peer.get_property("sctp-transport").get_property("max-message-size")
-            if isinstance(agreed, int) and not isinstance(agreed, bool) and agreed > 0:
-                return agreed, "transport"
+    @staticmethod
+    def _message_limit(sdp: str) -> tuple[int, str]:
+        """Return the largest event that can be sent, and which side set it.
+
+        From the answer's text alone. Asking webrtcbin for its SCTP transport
+        here kept the data channel from ever opening on the robot (D-069).
+        """
         named = re.search(r"^a=max-message-size:(\d+)\s*$", sdp, re.M)
         if named is None:
-            return _DEFAULT_MESSAGE_BYTES, "default"
-        # Zero means any size. Stay within what a still can need.
-        return int(named.group(1)) or _UNLIMITED_MESSAGE_BYTES, "answer"
+            return _MAX_MESSAGE_BYTES, "default"
+        asked = int(named.group(1))  # zero means any size
+        if asked == 0 or asked > _MAX_MESSAGE_BYTES:
+            return _MAX_MESSAGE_BYTES, "local"
+        return asked, "answer"
 
     async def connect(self, key: str, session: dict[str, Any]) -> None:
         """Exchange SDP exactly once. Never include the offer or backend payload in logs."""

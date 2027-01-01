@@ -1,12 +1,20 @@
 {
   "items": [
     {
+      "id": "LIVE-1511-SESSION-OPENS",
+      "behavior": "A Live session opens on the robot: the event channel comes up and carries an event of the largest allowed size.",
+      "verification": "On the Wireless robot with the app stopped: `/venvs/apps_venv/bin/python -m reachy_companion.live.probe` must print `session started` and exit 0. Then wake Reachy and hold one exchange.",
+      "state": "verified",
+      "evidence": "Robot, 2027-01-01, app stopped: 1.51.0 as installed never opened the channel; the same code without the SCTP transport read opened it in 0.6 s; the read destroyed the transport object (reference count 1, finalizer ran); the fixed transport.py started a session in 2.2 s and sent a 64512-byte event. Offline: tests/test_live_stills.py guard fails against the 1.51.0 read; full suite 2759 passed. Installed 2027-01-01 (wheel f2bed49a…): the shipped probe passed three times on the installed package; the app then started, opened its session one second after the answer and played the wake greeting. A synthesized spoken question fed into a silent session was transcribed and answered. No person has spoken to the robot on 1.51.1 yet: in the 310 s wake Live took no user turn.",
+      "next": "Run the probe after any install that touches the Live transport."
+    },
+    {
       "id": "LIVE-1510-STILL-FIT",
       "behavior": "A camera still reaches GPT-Live whatever the frame size, and a result that cannot be sent is reported instead of leaving Reachy silent.",
       "verification": "On the Wireless robot in Solo: say 「看左邊，告訴我你看到什麼」. Reachy must describe the picture and answer the next question. Read `Live data channel limit` and any `Live still reduced` line in the log.",
       "state": "implemented-unverified",
-      "evidence": "Robot log, 2027-01-01, read only, on 1.50.2: a look_around picture was refused by the data channel and no later utterance was answered. Offline, 2027-01-01: tests/test_live_delegation.py and tests/test_live_stills.py (real GStreamer, 1280x720 frame fits 64 KiB). The channel's real limit is not yet known. Installed 2027-01-01 with the app stopped; on the robot's GStreamer 1.26.2 a worst-case 720p still went from 617 KB to 44 KB in 268 ms. No look has been asked for on it.",
-      "next": "Run the verification when the owner asks and record the logged limit in D-068."
+      "evidence": "Robot log, 2027-01-01, read only, on 1.50.2: a look_around picture was refused by the data channel and no later utterance was answered. Offline, 2027-01-01: tests/test_live_delegation.py and tests/test_live_stills.py (real GStreamer, 1280x720 frame fits 64 KiB). The limit was measured on 2027-01-01 (D-069): the robot's GStreamer refuses events above 65536 bytes although OpenAI's answer allows 1 GiB. Installed 2027-01-01 with the app stopped; on the robot's GStreamer 1.26.2 a worst-case 720p still went from 617 KB to 44 KB in 268 ms. No look has been asked for on it.",
+      "next": "Run the verification when the owner asks, on 1.51.1 (1.51.0 could not open a session, D-069)."
     },
     {
       "id": "LIVE-1510-MODEL-DECIDES",
@@ -29,7 +37,7 @@
       "behavior": "The settings page can be used from a browser on a Tailscale address. SETTINGS_ALLOW_TAILNET=false closes it. The daemon's page keeps the SDK rule.",
       "verification": "From a device on the tailnet, open the settings page by the robot's tailnet address with the app running, change the conversation mode and see it change.",
       "state": "implemented-unverified",
-      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Installed 2026-12-31: on the robot's SDK the installed package turns a tailnet origin from refused to accepted. Not opened in a browser.",
+      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Installed 2026-12-31: on the robot's SDK the installed package turns a tailnet origin from refused to accepted. Not opened in a browser. 2027-01-01, 1.51.1 running: port 7860 timed out over the tailnet address; cause not examined.",
       "next": "Run the verification when the owner asks."
     },
     {
