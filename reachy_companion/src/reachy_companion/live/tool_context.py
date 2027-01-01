@@ -120,7 +120,7 @@ _PARAMETER_DESCRIPTIONS = {
     "look_around": {"direction": "Direction to look.", "question": "What to look for there."},
     "dance": {"action": "play or immediate stop of dance/emotion motion."},
     "head": {"action": "Turn once or control face-following.", "direction": "For turn."},
-    "memory": {"fact": "For save: one short third-person fact."},
+    "memory": {"fact": "For save: one short fact in 台灣繁體中文."},
     "home_control": {"target": "Allowlisted device name."},
     "music": {"action": "play requires query; pause/resume/stop affect speaker and TV."},
     "set_conversation_mode": {"mode": "一對一聊天 / 多人聊天 / 紀錄模式, respectively."},

@@ -68,7 +68,7 @@ def test_plain_persona_and_default(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("mode", list(ConversationMode))
 def test_live_prompt_restores_expression_and_memory_on_demand(tmp_path: Path, mode: ConversationMode) -> None:
-    """Offer expression and relevant recall without loading saved facts into either prompt."""
+    """Offer expression and memory lookup without loading saved facts into either prompt."""
     add_memory_fact(tmp_path, "Synthetic private memory sentinel")
     prompt = build_instructions(tmp_path, mode, False)
     backend = backend_instructions()
@@ -76,9 +76,12 @@ def test_live_prompt_restores_expression_and_memory_on_demand(tmp_path: Path, mo
     assert "改口以新說法為準，自然接下去" in prompt
     assert "語調、節奏、笑聲自然隨情緒變化" in prompt
     assert "play_emotion 做肢體反應" in prompt
-    assert "需要時才委派 recall 查相關記憶" in prompt
+    assert "開場給你的背景記憶可自然接續，不必背誦" in prompt
+    assert "沒有的舊事委派查記憶，查不到就說不記得" in prompt
+    assert "要你記住或忘記某事也委派" in prompt
     assert "工具提供的近況自然接續，不猜身分或舊事" in prompt
-    assert "recall 只查相關的非個人舊話題" in backend
+    assert "recall 查相關的舊話題，不列出所有記憶" in backend
+    assert "長期記憶用台灣繁體中文，只存本人分享的非敏感資訊" in backend
     assert "Synthetic private memory sentinel" not in prompt + backend
 
 

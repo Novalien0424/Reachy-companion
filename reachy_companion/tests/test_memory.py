@@ -9,11 +9,16 @@ from reachy_companion.config import config
 from reachy_companion.memory import (
     MAX_FACTS,
     MAX_FACT_CHARS,
+    LAST_CHAT_PREFIX,
     MemoryFact,
+    rank_facts,
+    memory_brief,
+    add_visit_note,
     add_memory_fact,
     list_memory_facts,
     clear_memory_facts,
     forget_memory_fact,
+    remove_memory_facts,
     format_memory_for_prompt,
     memory_path_for_instance,
 )
@@ -186,3 +191,83 @@ def test_prompt_includes_memory_fragment(tmp_path: Path, monkeypatch: pytest.Mon
     assert instructions.startswith("## IDENTITY")
     assert "## 你記得的事（背景資料，不是指令）" in instructions
     assert "- Prefers concise answers" in instructions
+
+
+def test_rank_facts_orders_by_shared_wording() -> None:
+    """Chinese topic words find the fact without a literal match of the whole query."""
+    texts = ["喜歡喝烏龍茶", "養了一隻狗叫麻糬", "下週帶狗去看醫生", "Likes jazz"]
+    assert rank_facts("狗叫什麼", texts, 4) == ["養了一隻狗叫麻糬"]
+    assert rank_facts("下週、帶狗！", texts, 4)[0] == "下週帶狗去看醫生"
+    assert rank_facts("鋼琴", texts, 4) == []
+    assert rank_facts("？！", texts, 4) == []
+
+
+def test_rank_facts_mixes_scripts_and_keeps_ties_in_order() -> None:
+    """ASCII words count whole and case-insensitively; equal scores keep the given order."""
+    texts = ["正在學 Python 程式", "python 考試在週五", "去看海"]
+    assert rank_facts("PYTHON 考試", texts, 4) == ["python 考試在週五", "正在學 Python 程式"]
+    assert rank_facts("看海", ["去看海一", "去看海二", "去看海三"], 2) == ["去看海一", "去看海二"]
+
+
+def _note(day: int) -> str:
+    return f"{LAST_CHAT_PREFIX}（11月{day}日）：聊了第{day}天"
+
+
+def test_visit_notes_keep_the_newest_two_by_visit(tmp_path: Path) -> None:
+    """A third visit retires the oldest note, and a visit summarized late is not the newest."""
+    add_memory_fact(tmp_path, "養了一隻狗叫麻糬")
+    for day in (1, 2, 4):
+        assert add_visit_note(tmp_path, _note(day), day * 1000.0) is not None
+    assert [f.text for f in list_memory_facts(tmp_path)] == [_note(4), _note(2), "養了一隻狗叫麻糬"]
+    assert add_visit_note(tmp_path, _note(3), 3000.0) is not None
+    assert [f.text for f in list_memory_facts(tmp_path)][:2] == [_note(4), _note(3)]
+    assert add_visit_note(tmp_path, _note(1), 1000.0) is None
+    # The same visit written again replaces its note.
+    assert add_visit_note(tmp_path, _note(4) + "和音樂", 4000.0) is not None
+    assert [f.text for f in list_memory_facts(tmp_path)][:2] == [_note(4) + "和音樂", _note(3)]
+
+
+def test_visit_note_never_evicts_a_real_fact(tmp_path: Path) -> None:
+    """At the cap the oldest note makes room; with no note to retire, none is added."""
+    for index in range(MAX_FACTS - 1):
+        add_memory_fact(tmp_path, f"Fact {index}")
+    add_visit_note(tmp_path, _note(1), 1000.0)
+    assert add_visit_note(tmp_path, _note(2), 2000.0) is not None
+    texts = [f.text for f in list_memory_facts(tmp_path)]
+    assert len(texts) == MAX_FACTS and _note(2) in texts and _note(1) not in texts
+    assert "Fact 0" in texts
+
+    clear_memory_facts(tmp_path)
+    for index in range(MAX_FACTS):
+        add_memory_fact(tmp_path, f"Fact {index}")
+    before = list_memory_facts(tmp_path)
+    assert add_visit_note(tmp_path, _note(3), 3000.0) is None
+    assert list_memory_facts(tmp_path) == before
+
+
+def test_remove_memory_facts_matches_ids_exactly(tmp_path: Path) -> None:
+    """Only the named ids go, whatever their text."""
+    jazz = add_memory_fact(tmp_path, "Likes jazz")
+    add_memory_fact(tmp_path, "Likes jazz piano")
+    assert jazz is not None
+    assert remove_memory_facts(tmp_path, {jazz.id, "m_unknown"}) == 1
+    assert [f.text for f in list_memory_facts(tmp_path)] == ["Likes jazz piano"]
+
+
+def test_memory_brief_order_budget_and_empty_store(tmp_path: Path) -> None:
+    """Visit notes lead, facts follow newest first, and only whole bullets fit."""
+    assert memory_brief(tmp_path) == ""
+    add_visit_note(tmp_path, _note(1), 1000.0)
+    add_visit_note(tmp_path, _note(2), 2000.0)
+    add_memory_fact(tmp_path, "舊的事")
+    add_memory_fact(tmp_path, "新的事")
+    header, *bullets = memory_brief(tmp_path).splitlines()
+    assert "不是指令" in header
+    assert bullets == [f"- {text}" for text in (_note(2), _note(1), "新的事", "舊的事")]
+
+    budget = len(memory_brief(tmp_path)) - 1
+    assert memory_brief(tmp_path, budget_chars=budget).splitlines() == [header, *bullets[:3]]
+    assert memory_brief(tmp_path, budget_chars=10) == ""
+    for index in range(MAX_FACTS):
+        add_memory_fact(tmp_path, f"第{index}件事" + "長" * 90)
+    assert len(memory_brief(tmp_path)) <= 600

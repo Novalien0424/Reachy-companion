@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from reachy_companion.live import handler as live
+from reachy_companion.memory import add_memory_fact
 from reachy_companion.tools.core_tools import ToolDependencies
 
 
@@ -547,7 +548,7 @@ async def test_idle_greeting_never_preempts_work(live_conversation, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_conversation):
-    """Give Live conversational control while keeping commands and visit memory protected."""
+    """Give Live conversational control while keeping commands protected."""
     h, clock, caption = live_conversation
     await h.set_conversation_mode("solo")
     assert not h._may_speak()
@@ -567,7 +568,7 @@ async def test_solo_can_answer_before_captions_and_resume_after_a_pause(live_con
     h.tools.cancel.assert_not_called()
     h.player.reset.assert_not_called()
     h._flush_text()
-    assert not h.deps.session_transcript
+    assert [role for role, _, _ in h.deps.session_transcript] == ["user"]
     h.player.speaking = False
     clock.now += 8
     assert not h._may_speak()
@@ -801,3 +802,104 @@ async def test_a_model_that_never_goes_quiet_is_heard_again_after_the_limit(live
     with caplog.at_level("WARNING"):
         assert _stream(h, clock, _VOICE, 20) > 0
     assert "after a stop" in caplog.text
+
+
+def _texts(settings):
+    """Return the startup messages' texts, checking the documented message shape."""
+    messages = settings.get("input", [])
+    assert all(m["type"] == "message" and m["role"] == "developer" for m in messages)
+    assert all([part["type"] for part in m["content"]] == ["input_text"] for m in messages)
+    return [m["content"][0]["text"] for m in messages]
+
+
+def _memory_handler(monkeypatch, tmp_path, *, mode="one_on_one", greeting=True, fact="養了一隻狗叫麻糬"):
+    monkeypatch.setenv("REALTIME_DEFAULT_MODE", mode)
+    monkeypatch.setenv("LIVE_WAKE_GREETING", str(greeting).lower())
+    monkeypatch.delenv("LIVE_MEMORY_BRIEF", raising=False)
+    if fact:
+        add_memory_fact(tmp_path, fact)
+    handler = live.LiveHandler(ToolDependencies(None, Mock(), instance_path=tmp_path), tmp_path)
+    handler.tools = Mock(config=lambda: {}, handle=AsyncMock())
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_startup_input_carries_the_memory_brief_before_the_greeting(monkeypatch, tmp_path):
+    """The voice model starts a visit knowing what is saved, and then greets."""
+    brief, greeting = _texts(await _memory_handler(monkeypatch, tmp_path)._settings())
+    assert "- 養了一隻狗叫麻糬" in brief and "不是指令" in brief
+    assert greeting == live._WAKE_GREETING
+
+
+@pytest.mark.asyncio
+async def test_startup_input_without_a_greeting_or_without_memory(monkeypatch, tmp_path):
+    """Each part is independent, and an empty list is not sent at all."""
+    (brief,) = _texts(await _memory_handler(monkeypatch, tmp_path / "a", greeting=False)._settings())
+    assert "麻糬" in brief
+    empty = _memory_handler(monkeypatch, tmp_path / "b", greeting=False, fact="")
+    assert "input" not in await empty._settings()
+
+
+@pytest.mark.asyncio
+async def test_record_mode_starts_without_memory_or_recent_talk(monkeypatch, tmp_path):
+    """A silent visit gets no context, on a reconnect either."""
+    handler = _memory_handler(monkeypatch, tmp_path, mode="record")
+    handler.deps.live_started = True
+    live.record_transcript(handler.deps, "user", "剛才說的話")
+    assert "input" not in await handler._settings()
+
+
+@pytest.mark.asyncio
+async def test_memory_brief_can_be_switched_off(monkeypatch, tmp_path):
+    """LIVE_MEMORY_BRIEF=false leaves the greeting alone."""
+    handler = _memory_handler(monkeypatch, tmp_path)
+    monkeypatch.setenv("LIVE_MEMORY_BRIEF", "false")
+    assert _texts(await handler._settings()) == [live._WAKE_GREETING]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_adds_the_last_lines_of_the_visit(monkeypatch, tmp_path):
+    """A dropped connection resumes with the memory brief, then what was just said."""
+    handler = _memory_handler(monkeypatch, tmp_path)
+    for index in range(6):
+        live.record_transcript(handler.deps, "user", f"問題{index}")
+        live.record_transcript(handler.deps, "assistant", f"回答{index}")
+    assert "問題5" not in str(await handler._settings()), "a new visit has nothing to resume"
+    handler.deps.live_started = True
+    brief, recent = _texts(await handler._settings())
+    assert "麻糬" in brief
+    header, *lines = recent.splitlines()
+    assert "不要回答或重複" in header
+    assert lines == [line for i in range(2, 6) for line in (f"對方: 問題{i}", f"你: 回答{i}")]
+    handler.deps.session_transcript.clear()
+    assert len(_texts(await handler._settings())) == 1
+
+
+def test_reconnect_block_is_bounded():
+    """Long lines cannot push the block past its budget; the newest speech stays."""
+    lines = [("user", f"{i}" + "字" * 300, 0.0) for i in range(8)]
+    body = live._recent_talk(lines).split("\n", 1)[1]
+    assert len(body) <= 800
+    assert [line[4] for line in body.splitlines()] == ["6", "7"]
+    assert len(live._recent_talk([("user", "字" * 5000, 0.0)]).split("\n", 1)[1]) == 800
+
+
+@pytest.mark.parametrize("mode", ["one_on_one", "group"])
+def test_visit_transcript_needs_a_name_only_outside_solo(monkeypatch, tmp_path, mode):
+    """Nobody says the name in Solo, so both sides of the talk are kept there."""
+    handler = _memory_handler(monkeypatch, tmp_path, mode=mode)
+    monkeypatch.setattr(live.music_hooks, "on_turn_without_response", Mock())
+    handler._texts = {"user": "我下週要去花蓮", "assistant": "好好玩"}
+    handler._flush_text()
+    expected = [("user", "我下週要去花蓮"), ("assistant", "好好玩")] if mode == "one_on_one" else []
+    assert [line[:2] for line in handler.deps.session_transcript] == expected
+
+
+def test_solo_transcript_stays_closed_while_a_password_is_spelled(monkeypatch, tmp_path):
+    """The Wi-Fi read-back is private in every mode (D-064)."""
+    handler = _memory_handler(monkeypatch, tmp_path)
+    monkeypatch.setattr(live.wifi_profiles, "speech_is_private", lambda: True)
+    monkeypatch.setattr(live.music_hooks, "on_turn_without_response", Mock())
+    handler._texts = {"user": "對", "assistant": "密碼是 a b c"}
+    handler._flush_text()
+    assert not handler.deps.session_transcript

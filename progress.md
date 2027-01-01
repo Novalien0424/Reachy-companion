@@ -5,7 +5,20 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.52.1 built, not installed; the skills shown by a scripted caller, 2027-01-01.**
+**1.53.0 built, not installed; 1.52.1 installed, 2027-01-01.** The owner
+reported that telling Reachy to sleep failed a couple of times and asked for a
+better memory. The log shows two hand-overs the backend answered without the
+sleep tool before a third worked; sixteen scripted sessions could not repeat
+it, so the app now carries out a plain sleep request the backend leaves undone
+and logs such answers. Memory under Live was close to dead: Solo visits were
+not recorded, nothing was written unless a face was recognized, the note's
+model had been retired, and recall needed an exact phrase. 1.53.0 starts each
+visit with a 600-character brief, consolidates the visit at sleep and ranks
+recall. The prompt text passed a scripted caller and the consolidation prompt
+passed on the robot; the code itself has not run there, because the wheel copy
+was refused again. See D-072.
+
+**1.52.1, the skills shown by a scripted caller, 2027-01-01 (installed later that day).**
 Asked to make sure the old skills work and to keep the new text short, a
 synthetic caller spoke 40 sentences into real sessions on the robot, with music
 real and the other tools as stand-ins. The installed 1.52.0 passed its seven.

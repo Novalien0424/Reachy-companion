@@ -1,3 +1,34 @@
+# Session handoff — 2027-01-01 (1.53.0 built, not installed: sleep recovery and Live memory; 1.52.1 on the robot)
+
+The owner said sleep requests had failed a couple of times and asked for a
+better memory system. D-072 has the evidence, the design and the limits; the
+first section of `docs/live-tests.md` has the robot runs.
+
+On the robot: 1.52.1 (installed today on the owner's word), app stopped.
+`reachy_companion` is the startup app, so a power cycle starts a visit.
+`release-1530/` holds the 1.52.1 wheel and an instance backup taken before
+anything else.
+
+1.53.0 is on `main` and built, SHA-256
+`a8a5131cc24564e729d4498e9f8f612e8adbca35280eea4ef64c953492be87c9`. Its copy to the
+robot was refused by the session's permission check and needs the owner's
+word. Then: check the hash on the robot, dry-run the dependencies, confirm
+`current-app-status` is `null`, install in the two pip steps, check version,
+entry point and `pip check`, and compare the instance with the backup. After
+that, with no override:
+- a sleep trial and a memory trial with `facts` (plans like those in
+  `docs/live-tests.md`), which exercise the new `recall`;
+- `write_sleep_summaries` against a temporary instance directory with a
+  made-up transcript, to see the store written on the robot.
+
+For the owner, in the room, after the install: 「幫我記住，我養了一隻貓叫橘子」,
+「去睡覺」, wake, 「我的貓叫什麼？」, 「上次我們聊了什麼？」; and 「去睡覺」 as the first
+sentence of a visit, five visits. Read the first real visit notes on the robot
+(`memory.v1.json` in the instance directory) before trusting them.
+
+Open: facts saved in English before today; `uv.lock` still names 1.52.0 for
+the package itself; yt-dlp on the robot is old and has no JavaScript runtime.
+
 # Session handoff — 2027-01-01 (1.52.1 built, not installed; 1.52.0 on the robot passes the scripted caller)
 
 After 1.52.0 the owner asked that the old skills be shown to work and that the

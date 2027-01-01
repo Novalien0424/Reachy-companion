@@ -9,7 +9,15 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
-## [1.52.1] — 2027-01-01 · The same skills in shorter prompt text (built, not yet installed)
+## [1.53.0] — 2027-01-01 · Reachy remembers between visits, and a sleep request is not left undone (built, not yet installed)
+
+- Reachy starts each visit knowing what it has been told and what the last visits were about, and can answer from that at once.
+- Going to sleep now writes down the visit: a short note, lasting facts people shared, and corrections. Before, nothing was written unless a face had been recognized, a visit in Solo was never recorded, and the model that wrote the note had been retired, so every note failed.
+- Asking about something older finds it by similar wording. Before, only an exact phrase matched.
+- 「去睡覺」 that Reachy's helper answered without acting on is now carried out by the app itself, with a goodbye.
+- Record mode's summary works again: it used the same retired model.
+
+## [1.52.1] — 2027-01-01 · The same skills in shorter prompt text
 
 - The text Reachy's session carries for the restored skills is about a third shorter, after OpenAI's GPT-Live prompting guide: each rule is said once.
 - Reachy's own prompt now names face remembering, email and Drive as things to hand off, and checks 「你認得我嗎」 with the face tool before answering.

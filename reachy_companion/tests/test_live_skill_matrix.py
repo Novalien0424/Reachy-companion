@@ -477,21 +477,53 @@ async def test_modes_record_summary_and_sleep(session, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_live_recall_is_targeted_bounded_and_read_only(session):
-    """Only the accepted question can supply a lookup term. Never forward a whole memory file."""
+    """A lookup is ranked and bounded, and never the whole store."""
     from reachy_companion.memory import add_memory_fact, list_memory_facts
 
-    for fact in ["unrelated", "旅行時帶帳篷", "旅行時帶相機", "旅行時帶背包"]:
+    trips = [f"旅行時帶{item}" for item in ("帳篷", "相機", "背包", "雨衣", "水壺")]
+    for fact in ["unrelated", *trips, "長" * 200 + "露營"]:
         add_memory_fact(session.deps.instance_path, fact)
     before = list_memory_facts(session.deps.instance_path)
     assert "旅行時" not in json.dumps(session.bridge.config(), ensure_ascii=False)
-    session.bridge._request = lambda: "你還記得上次旅行嗎？"
-    result = await session.invoke("recall", {"query": "旅行"})
-    assert result == {"shared_facts": ["旅行時帶背包", "旅行時帶相機"]}
-    for query in ("unrelated", "上次", " ", "旅行時"):
+    session.bridge._request = lambda: "你還記得我們出去玩的事嗎？"
+    # The query need not be quoted from the question.
+    result = await session.invoke("recall", {"query": "旅行 相機"})
+    assert result["memories"][0] == "旅行時帶相機" and len(result["memories"]) == 4
+    assert "unrelated" not in result["memories"]
+    (long,) = (await session.invoke("recall", {"query": "露營 長長"}))["memories"]
+    assert len(long) == 160
+    missed = await session.invoke("recall", {"query": "鋼琴"})
+    assert missed["memories"] == [] and "不記得" in missed["note"]
+    for query in ("上次", " ", "？？"):
         assert "error" in await session.invoke("recall", {"query": query})
-    session.bridge._request = lambda: "幫我安排旅行"
-    assert "error" in await session.invoke("recall", {"query": "旅行"})
     session.mode = ConversationMode.RECORD
     session.refresh()
     assert "recall" not in session.specs
     assert list_memory_facts(session.deps.instance_path) == before
+
+
+@pytest.mark.asyncio
+async def test_live_recall_before_the_caption_arrives(session):
+    """The caller's words are not checked: a memory question need not hold a memory word (D-072)."""
+    from reachy_companion.memory import add_memory_fact
+
+    add_memory_fact(session.deps.instance_path, "養了一隻狗叫麻糬")
+    session.bridge._request = lambda: ""
+    assert (await session.invoke("recall", {"query": "狗叫"}))["memories"] == ["養了一隻狗叫麻糬"]
+    assert "memories" in await session.invoke("recall", {"query": "狗叫"}, transcript="我的狗叫什麼？")
+
+
+@pytest.mark.asyncio
+async def test_live_recall_reads_a_persons_facts_only_while_recognized(session):
+    """Per-person facts stay out until the robot itself recognizes that person."""
+    from reachy_companion.memory import add_memory_fact
+    from reachy_companion.people import add_person_fact
+
+    path = session.deps.instance_path
+    add_memory_fact(path, "家裡常去海邊")
+    add_person_fact(path, "小諾", "小諾喜歡海邊衝浪")
+    add_person_fact(path, "雲霓", "雲霓怕海邊的水母")
+    session.bridge._request = lambda: "你記得海邊的事嗎"
+    assert (await session.invoke("recall", {"query": "海邊"}))["memories"] == ["家裡常去海邊"]
+    session.deps.current_person = "小諾"
+    assert set((await session.invoke("recall", {"query": "海邊"}))["memories"]) == {"家裡常去海邊", "小諾喜歡海邊衝浪"}

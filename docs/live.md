@@ -25,6 +25,12 @@ For manual sharing, set `LIVE_CONTINUOUS_VIDEO=false` in the instance configurat
 
 Face identification and 「記住我的臉」 work while video is streaming (D-070). Enrolment needs a remembering word from the caller, in that request or in the 90 seconds before it. While the camera streams, a still needs no particular words. With sharing off, a one-off request such as 「瑞奇，拍一張，看看我手上拿什麼」 can authorize a single still without starting continuous sharing: the app checks for a recent explicit camera request in the input transcript. Recognition templates stay on Reachy. Shared images can still contain faces. Live uses `store: false`. This does not change [OpenAI abuse-monitoring retention](https://developers.openai.com/api/docs/guides/your-data). A still travels to Live as one event on the data channel, which takes events up to an agreed size; the app re-encodes a larger still to fit, quality first, then size. The limit of each session is in the log as `Live data channel limit`.
 
+## Memory
+
+Each Live session starts with a short background message: the shared facts Reachy has been told and the notes of the last two visits, at most 600 characters (`LIVE_MEMORY_BRIEF=false` turns it off). Reachy answers from it directly. For something older it asks the backend, which looks through the shared facts and, while the robot recognizes someone, that person's facts. 「幫我記住…」 saves a fact and 「把…忘掉」 removes one.
+
+Going to sleep sends what was said to and by Reachy in that visit to the backend's model once. It returns a note of the visit, up to four lasting facts and corrections, and the app stores them on the robot. A visit with only commands, or only TV or room talk, leaves nothing. In Solo every captioned line of the visit is part of what is sent; in Group only named requests are. Record mode is not part of this. If the robot is stopped before the note is written, it is written at the next start.
+
 ## Conversation timing
 
 Live requests a brief, playful Taiwan Mandarin hello on the first connection of a visit. It never needs face recognition or a memory lookup. Reconnecting or changing the voice does not repeat it. Record mode, mute and `LIVE_WAKE_GREETING=false` suppress the greeting. Let the hello finish before asking the first question. Incoming speech can take priority over a pending hello.

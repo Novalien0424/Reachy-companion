@@ -327,7 +327,7 @@ async def test_summarize_feeds_every_logged_line_to_the_model(monkeypatch: pytes
     assert summary == "會議重點：下週三再開一次。"
     assert "下週三再開一次" in (client.seen_prompt or "")
     assert "reachy: 好的" in (client.seen_prompt or "")
-    assert client.seen_model == "gpt-5-mini"
+    assert client.seen_model == "gpt-6-luna"
     assert client.closed is True
 
 

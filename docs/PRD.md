@@ -91,8 +91,13 @@ and interruption history.
 - **Facts about people.** It saves facts people tell it and forgets them on
   request. While someone is recognized, the facts go into that person's own
   record, and Reachy brings them up on later visits.
-- **Visit notes.** Going to sleep leaves a short note of the visit for each
-  person it recognized.
+- **Memory from the first second.** A Live visit starts with the shared facts
+  and the last two visit notes in view, within 600 characters, and Reachy
+  looks up anything older on a question.
+- **Visit notes.** Going to sleep writes down the visit whether or not anyone
+  was recognized: a short note, up to four lasting facts people shared, and
+  corrections to earlier ones. A recognized person also gets their own note.
+  Passwords, addresses, payment details and health diagnoses are never kept.
 - **People backend.** A Mac-side backend (`companion_backend/`, home network
   only) manages people:
   - enrollment from photos;
@@ -207,7 +212,9 @@ capabilities are built and in daily use but not yet formally verified;
 - a generic agent platform or plugin marketplace, or a Skill SDK;
 - dynamic selection among backend models;
 - a long-term memory architecture or an identity system beyond the bounded
-  per-person store below;
+  stores below: the per-person store, and the shared store of at most 60
+  short facts with its start-of-visit brief and sleep-time consolidation
+  (D-072, on the owner's request);
 - always-on video sharing;
 - a new motion engine or custom motor control;
 - mobile or desktop apps;

@@ -102,7 +102,7 @@ _SUMMARY_TIMEOUT_DEFAULT_S: Final[float] = 20.0
 
 def _summary_model() -> str:
     """Return the summarizer model — the same small one the sleep summary uses."""
-    return os.getenv("MEMORY_LAST_CHAT_MODEL", "").strip() or "gpt-5-mini"
+    return os.getenv("MEMORY_LAST_CHAT_MODEL", "").strip() or "gpt-6-luna"  # as `sleep_summary._default_model`
 
 
 async def summarize_record_log(deps: ToolDependencies, *, client: Any | None = None) -> str:

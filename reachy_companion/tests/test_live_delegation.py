@@ -11,6 +11,7 @@ import pytest
 
 from reachy_companion.live import delegation
 from reachy_companion.hanova import nas, tv_session
+from reachy_companion.memory import add_memory_fact
 from reachy_companion.home_net import HOME
 from reachy_companion.tools.face import Face
 from reachy_companion.tools.drive import Drive
@@ -915,3 +916,91 @@ async def test_email_yes_must_come_in_a_later_delegation(monkeypatch):
     await fixture.done("d3", "r3")
     assert "未執行" in fixture.outputs()[0]["error"] and len(tool.calls) == 2
     await fixture.bridge.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_one_recall_per_delegation(monkeypatch, tmp_path):
+    """The backend cannot walk through the store within one request."""
+    add_memory_fact(tmp_path, "養了一隻狗叫麻糬")
+    fixture = Fixture(monkeypatch, FakeTool("memory"), instance_path=tmp_path)
+    await fixture.start()
+    await fixture.call("recall", "c1", arguments='{"query": "狗叫"}')
+    await fixture.call("recall", "c2", arguments='{"query": "麻糬"}')
+    await fixture.done()
+    await asyncio.gather(*fixture.bridge._tasks)
+    first, second = fixture.outputs()
+    assert first == {"memories": ["養了一隻狗叫麻糬"]}
+    assert "error" in second
+
+
+def _sleep_fixture(monkeypatch, request, **deps_kwargs):
+    deps_kwargs.setdefault("go_to_sleep", MagicMock())
+    tool = FakeTool("go_to_sleep", result={"status": "sleeping_soon"})
+    fixture = Fixture(monkeypatch, tool, **deps_kwargs)
+    fixture.bridge._request = lambda: request
+    fixture.bridge._permit_reply = MagicMock()
+    return fixture, tool
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_text", ["去睡覺。", "你可以去睡覺了", "瑞奇，睡覺", "晚安，去睡吧。", "Go to sleep now."])
+async def test_a_plain_sleep_request_left_without_the_tool_is_carried_out(monkeypatch, request_text):
+    """D-072: the backend answered in words only, twice in a row, on the robot."""
+    fixture, tool = _sleep_fixture(monkeypatch, request_text)
+    await fixture.start()
+    await fixture.done()
+    assert tool.calls == [{}]
+    assert fixture.bridge.farewell_requested is True
+    fixture.bridge._permit_reply.assert_called()
+    (note,) = [e for e in fixture.events if e["type"] == "session.instructions.append"]
+    assert note["delegation_id"] is None and "道別" in note["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_backend_response_to_a_sleep_request_still_sleeps(monkeypatch):
+    """A backend error is no reason to stay awake."""
+    fixture, tool = _sleep_fixture(monkeypatch, "去睡覺")
+    await fixture.start()
+    await fixture.response("response.failed", response={"id": "r1"})
+    for _ in range(6):
+        await asyncio.sleep(0)
+    assert tool.calls == [{}] and fixture.bridge.farewell_requested is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_text", ["我要去睡覺了", "妹妹，去睡覺", "你幾點睡覺", "晚安", "不要睡覺", ""])
+async def test_other_talk_about_sleep_is_left_to_the_model(monkeypatch, request_text):
+    """Only the whole sentence being the request counts; somebody else's bedtime does not."""
+    fixture, tool = _sleep_fixture(monkeypatch, request_text)
+    await fixture.start()
+    await fixture.done()
+    assert tool.calls == [] and fixture.bridge.farewell_requested is False
+    assert not [e for e in fixture.events if e["type"] == "session.instructions.append"]
+
+
+@pytest.mark.asyncio
+async def test_sleep_recovery_needs_an_admitted_request_and_the_tool(monkeypatch):
+    """A refused hand-over, or a runtime that cannot sleep, recovers nothing."""
+    fixture, tool = _sleep_fixture(monkeypatch, "去睡覺")
+    fixture.allowed = False
+    await fixture.start()
+    await fixture.done()
+    assert tool.calls == []
+    fixture, tool = _sleep_fixture(monkeypatch, "去睡覺", go_to_sleep=None)
+    await fixture.start()
+    await fixture.done()
+    assert tool.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_ordinary_sleep_path_is_not_run_twice(monkeypatch):
+    """The words after the tool result complete a response with no call: that is not a miss."""
+    fixture, tool = _sleep_fixture(monkeypatch, "去睡覺")
+    await fixture.start()
+    await fixture.call("go_to_sleep")
+    await fixture.done()
+    assert tool.calls == [{}]
+    await fixture.response("response.created", response={"id": "r2"})
+    await fixture.done(rid="r2")
+    assert tool.calls == [{}]
+    assert not [e for e in fixture.events if e["type"] == "session.instructions.append"]

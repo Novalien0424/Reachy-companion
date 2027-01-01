@@ -25,10 +25,11 @@ from jsonschema import Draft202012Validator
 
 from reachy_companion import wifi_profiles
 from reachy_companion.hanova import settings
-from reachy_companion.memory import list_memory_facts
+from reachy_companion.memory import rank_facts, list_memory_facts
+from reachy_companion.people import facts_for_person
 from reachy_companion.toolboxes import CORE_TOOL_NAMES
 from reachy_companion.live.stills import shrink_jpeg
-from reachy_companion.live.behavior import backend_instructions
+from reachy_companion.live.behavior import _address_pattern, backend_instructions
 from reachy_companion.live.media_work import CONTROL_SPEC, MediaWork, media_request
 from reachy_companion.tools.core_tools import Tool, ToolDependencies, get_tools
 from reachy_companion.conversation_mode import ConversationMode
@@ -80,6 +81,17 @@ _SPEAKER_REQUEST = re.compile(
     r"not on (?:the )?tv|no tv|without (?:the )?tv)\b",
     re.IGNORECASE,
 )
+# D-072. A plain spoken sleep request that Live handed over and the backend
+# answered without the tool is carried out here (robot, 2027-01-01: two requests
+# in a row, the third worked). The whole sentence has to be the request:
+# 「我要去睡覺了」 and 「妹妹，去睡覺」 are somebody else's bedtime.
+_SLEEP_REQUEST = re.compile(
+    r"(?:(?:請|请|好了?|那|你|先|可以|快|現在|现在|晚安|please)[\s，,、。！!]*){0,4}"
+    r"(?:去睡覺|去睡觉|睡覺|睡觉|去睡|關機|关机|go to sleep|shut ?down|power off)"
+    r"(?:吧|了|啦|囉|喔| now| please)*[\s，,、。.！!?？]*(?:晚安[\s，。.！!]*)?",
+    re.IGNORECASE,
+)
+_SLEEP_GOODBYE = "對方請你去睡覺，你已經開始入睡。現在只說一句自然的道別，然後安靜。"
 # Tools whose write runs only on `confirm: true` after a read-back (hanova.confirm).
 # The yes has to come in a later delegation than the one that asked.
 _CONFIRM_TOOLS = {"wifi", "email_send", "drive"}
@@ -91,7 +103,7 @@ _EVENT_ENVELOPE_BYTES = 1024
 _RECALL_SPEC = {
     "type": "function",
     "name": "recall",
-    "description": "Find a prior shared fact only on a direct memory question. Use a specific phrase from that question.",
+    "description": "On a memory question, look up earlier visits and saved facts. query: the topic words.",
     "parameters": {
         "type": "object",
         "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 48}},
@@ -106,9 +118,14 @@ _RECALL_INTENT = re.compile(
 
 
 def _recall(deps: ToolDependencies, query: str) -> dict[str, Any]:
-    # Global facts only. Never read the face registry, visit logs or per-person files.
-    matches = [f.text[:160] for f in list_memory_facts(deps.instance_path) if query in f.text.casefold()]
-    return {"shared_facts": matches[:2]}
+    # A person's own facts only while the robot recognizes them. Never read the face registry.
+    person = deps.current_person
+    texts = [fact.text for fact in facts_for_person(deps.instance_path, person)] if person else []
+    texts += [fact.text for fact in list_memory_facts(deps.instance_path)]
+    matches = [text[:160] for text in rank_facts(query, texts, 4)]
+    if not matches:
+        return {"memories": [], "note": "沒有找到相關記憶。就說不記得，不要猜。"}
+    return {"memories": matches}
 
 
 def _clock_result(args: dict[str, Any]) -> dict[str, Any]:
@@ -170,6 +187,7 @@ class _Response:
     created: bool = False
     complete: bool = False
     continuing: bool = False
+    continued: bool = False
 
 
 class LiveDelegation:
@@ -516,6 +534,7 @@ class LiveDelegation:
                     youtube_needs_consent=active.youtube_needs_consent,
                     started_actions=active.started_actions,
                     created=True,
+                    continued=True,
                 )
             return
         if not active.created or (response_id is not None and response_id != active.response_id):
@@ -533,6 +552,9 @@ class LiveDelegation:
             active.complete = True
             if not active.calls:
                 self._active = None
+                if not active.continued:
+                    logger.info("Live backend answered without a tool")
+                    self._recover_sleep(active)
                 return
             task = asyncio.create_task(self._run_batch(active), name="live-tool-batch")
             self._tasks[task] = active
@@ -540,6 +562,57 @@ class LiveDelegation:
         elif nested_kind in {"response.failed", "response.incomplete", "response.cancelled", "error"}:
             self._end_response(active)
             logger.warning("Live backend response ended without completion")
+            if not active.continued:
+                self._recover_sleep(active)
+
+    def _recover_sleep(self, active: _Response) -> None:
+        """Carry out a plain sleep request that the backend left without its tool."""
+        # The words as they stand now: at hand-over the caption was often one syllable.
+        words = (self._request() if self._request else "") or self._heard(active)
+        words = _address_pattern().sub("", words, count=1).strip()
+        if (
+            self._closed
+            or self._invalid_config
+            or not active.authorized
+            or active.mode is not self._mode()
+            or self._deps.sleep_requested
+            or not self._allowed()
+            or "go_to_sleep" not in self._advertised
+            or not _SLEEP_REQUEST.fullmatch(words)
+        ):
+            return
+        tool = get_tools().get("go_to_sleep")
+        if tool is None:
+            return
+
+        async def sleep() -> None:
+            logger.info("Live sleep request carried out locally: the backend left it without the tool")
+            self.media.cancel()
+            try:
+                result = await tool(self._deps)
+            except Exception:
+                logger.warning("Live local sleep failed")
+                return
+            if not isinstance(result, dict) or result.get("status") != "sleeping_soon":
+                return
+            self.farewell_requested = True
+            if self._permit_reply is not None:
+                self._permit_reply()
+            try:
+                await self._send(
+                    {
+                        "type": "session.instructions.append",
+                        "event_id": "sleep_" + uuid.uuid4().hex,
+                        "delegation_id": None,
+                        "content": _SLEEP_GOODBYE,
+                    }
+                )
+            except Exception:
+                logger.warning("Live sleep goodbye could not be requested")
+
+        task = asyncio.create_task(sleep(), name="live-sleep-recovery")
+        self._tasks[task] = active
+        task.add_done_callback(self._tasks.pop)
 
     def _current(self, active: _Response) -> bool:
         return not self._closed and not self._invalid_config and self._active is active
@@ -601,12 +674,11 @@ class LiveDelegation:
             if not Draft202012Validator(_RECALL_SPEC["parameters"]).is_valid(lookup):
                 return {"error": "Tool arguments do not match the permitted schema."}, None
             query = lookup["query"].strip().casefold()
-            request = (active.request or "").casefold()
+            # No check of the caller's words (D-072): Live hears the question, often
+            # before its caption exists, and 「我的狗叫什麼？」 has no memory word in it.
             if (
                 active.mode is ConversationMode.RECORD
-                or not _RECALL_INTENT.search(request)
                 or len(query) < 2
-                or query not in request
                 or not any(ch.isalnum() for ch in query)
                 or _RECALL_INTENT.fullmatch(query)
                 or any(key == "recall" for key, _ in active.started_actions)

@@ -23,7 +23,7 @@ import pytest
 # directory itself on sys.path — import the sibling harness by bare name.
 from test_sleep_summary import _client, _visit_deps
 
-from reachy_companion import people, sleep_summary
+from reachy_companion import memory, people, sleep_summary
 
 
 def _pending(tmp_path: Path) -> Path:
@@ -230,3 +230,53 @@ def test_a_kept_visit_starts_one_background_thread(tmp_path: Path, monkeypatch: 
     assert ran.wait(5.0)
     thread.join(5.0)
     assert seen == [(tmp_path, "pending-sleep-summary")]
+
+
+def test_the_visit_is_saved_before_the_model_is_asked(tmp_path: Path) -> None:
+    """A process stopped mid-call leaves the visit on disk for the next start."""
+    saved_during_call: list[bool] = []
+    client, fake = _client(json.dumps({"people": {}, "visit": "聊到考試"}))
+    answer = fake.create
+
+    def create(**kwargs: Any) -> Any:
+        saved_during_call.append(_pending(tmp_path).exists())
+        return answer(**kwargs)
+
+    fake.create = create  # type: ignore[method-assign]
+    assert asyncio.run(sleep_summary.write_sleep_summaries(_visit_deps(tmp_path), client=client)) == 1
+    assert saved_during_call == [True]
+    assert not _pending(tmp_path).exists()
+
+
+def test_a_cancelled_sleep_leaves_the_visit_for_the_next_start(tmp_path: Path) -> None:
+    """Cancellation is the process going away, not a refused request."""
+    client, _ = _client("{}")
+
+    async def sleep_cancelled() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await sleep_summary.write_sleep_summaries(_visit_deps(tmp_path), client=client)
+
+    client.chat.completions.create = lambda **_kw: _cancelled()  # type: ignore[method-assign]
+    asyncio.run(sleep_cancelled())
+    assert _pending(tmp_path).exists()
+
+
+async def _cancelled() -> Any:
+    raise asyncio.CancelledError()
+
+
+def test_a_kept_visit_without_names_is_summarized_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody recognized and the network down: the next start writes the shared note."""
+    with monkeypatch.context() as patch:
+        _timeouts(patch)
+        client, _ = _client("{}")
+        assert asyncio.run(sleep_summary.write_sleep_summaries(_visit_deps(tmp_path), client=client)) == 0
+    (visit,) = json.loads(_pending(tmp_path).read_text(encoding="utf-8"))["visits"]
+    assert visit["names"] == []
+    client, _ = _client(json.dumps({"people": {}, "visit": "聊到考試", "add": ["下週要考試"]}))
+    assert asyncio.run(sleep_summary.summarize_pending_visits(tmp_path, client=client)) == 2
+    assert not _pending(tmp_path).exists()
+    assert [f.text for f in memory.list_memory_facts(tmp_path)] == [
+        sleep_summary.format_last_chat_fact("聊到考試", visit["saved_at"]),
+        "下週要考試",
+    ]

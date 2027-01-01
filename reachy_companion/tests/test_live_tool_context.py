@@ -51,7 +51,7 @@ async def test_real_live_tool_context_is_smaller_without_schema_changes(session,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", list(ConversationMode))
 async def test_live_startup_context_excludes_unused_history(session, monkeypatch, tmp_path, mode):  # noqa: F811
-    """Measure the full session and keep its startup independent of unused stored context."""
+    """Measure the full session; a full memory store adds one bounded brief and nothing else."""
     persona = tmp_path / "persona.md"
     traits = "## Personality\n喜歡雙關語。\n"
     persona.write_text(traits, encoding="utf-8")
@@ -71,9 +71,13 @@ async def test_live_startup_context_excludes_unused_history(session, monkeypatch
     assert len(list_memory_facts(tmp_path)) == MAX_FACTS
     persona.write_text(traits + "\n## Legacy procedures\n" + "Unused instruction.\n" * 500, encoding="utf-8")
     startup = await handler._settings()
-    # Growing unrelated persisted context must leave the full startup payload unchanged.
-    unchanged = startup == empty
-    assert unchanged
+    brief = startup.get("input", [])[: -len(empty["input"]) if "input" in empty else None]
+    assert len(brief) == (0 if mode is ConversationMode.RECORD else 1)
+    assert all(len(message["content"][0]["text"]) <= 600 for message in brief)
+    # Apart from that brief, growing persisted context leaves the startup payload unchanged.
+    rest = {key: value for key, value in startup.items() if key != "input"}
+    assert rest == {key: value for key, value in empty.items() if key != "input"}
+    assert startup.get("input", [])[len(brief) :] == empty.get("input", [])
 
     assert startup["model"] == MODEL and startup["store"] is False
     assert startup["audio"]["output"]["voice"] == "bailin"
@@ -129,6 +133,9 @@ def test_compact_tool_keeps_sensitive_routing_rules_and_dynamic_schema():
     assert "explicitly requested" in compact_tool({"name": "camera", "description": ""})["description"]
     assert "never guess" in compact_tool({"name": "face", "description": ""})["description"]
     assert "sensitive facts" in compact_tool({"name": "memory", "description": ""})["description"]
+    fact = {"type": "object", "properties": {"fact": {"type": "string", "description": "Long."}}}
+    memory = compact_tool({"name": "memory", "description": "", "parameters": fact})
+    assert memory["parameters"]["properties"]["fact"]["description"] == "For save: one short fact in 台灣繁體中文."
 
 
 def test_unknown_tool_annotations_are_preserved():

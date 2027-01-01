@@ -234,7 +234,7 @@ Settings live in `reachy_companion/.env`. Start from
 | `REALTIME_MAX_OUTPUT_TOKENS` | A ceiling against runaway replies, not a brevity knob. Default and maximum `4096`. |
 | `VOICEFX_ENABLED`, `VOICEFX_PITCH_SEMITONES` | The character voice. Off by default; the pitch default is `5.0`. |
 | `FACE_MEMORY_ENABLED`, `FACE_WAKE_BUDGET_MS` | Face memory, and the wake-time check's budget (default `4000`). |
-| `MEMORY_LAST_CHAT_MODEL` | The model that writes the sleep-time visit note. Default `gpt-5-mini`. |
+| `MEMORY_LAST_CHAT_MODEL` | The model that writes the sleep-time visit note. Default `gpt-6-luna`, the delegated backend's model. |
 | `HA_URL`, `HA_TOKEN`, `HA_ENTITIES` | Home Assistant. `HA_ENTITIES` maps spoken names to entity IDs, and is the only set of devices the model may touch. |
 | `HANOVA_*`, `HERMES_DRIVE_SECRETS` | Music, TV casting, the NAS, email, Drive, and the home-network check. Each tool reports itself unavailable when its keys are missing. |
 

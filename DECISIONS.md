@@ -3796,7 +3796,42 @@ So the speaker path was broken twice over: the request did not reach `play_music
 
 **Evidence.** Offline: 2769 passed, 30 skipped; ruff and mypy clean. On the robot, app stopped, a synthetic Taiwan Mandarin caller into real sessions, 40 sentences in four runs: see [the test log](docs/live-tests.md). With the 1.52.1 text every request reached its tool except 「你認得我是誰嗎」 in the first run, which led to the 認人 line; with the line it did. The log explains the two other sentences that show no call. The installed 1.52.0 passed its seven. Music was real each time: found, fetched, played on the speaker, paused, resumed and stopped through the daemon.
 
-**Not installed.** The 1.52.1 wheel (SHA-256 `cd4f1b2279e12d7996ff34b070ccd0715d5ba412bb23ddc100fcb00d33d58e0c`) is built. Copying it to the robot was refused by the session's permission check and waits for the owner's word. `release-1521/` on the robot holds the 1.52.0 wheel and a checked instance backup. The robot runs 1.52.0, which the last run shows working.
+**Installed, 2027-01-01.** The owner answered "YES RUN ANYWAY". The 1.52.1 wheel (SHA-256 `cd4f1b2279e12d7996ff34b070ccd0715d5ba412bb23ddc100fcb00d33d58e0c`) was copied to `release-1521/`, checked there, and installed with the app stopped; the four Live source files on the robot hash the same as the commit, `pip check` shows only the known mediapipe and protobuf mismatch, and the instance files are untouched. Sixteen scripted sleep requests (D-072) and the memory trial ran on it.
 
 **Not verified.** A person's voice in the room, the real camera, face recognizer, motors, SMTP and Drive: the trial used stand-ins for all of them, and no email was sent. The handler's own paths (local stop shortcut, playback gating, video) are outside the trial.
 
+## D-072 — Live memory that works, and a sleep request that cannot be left undone (1.53.0, 2027-01-01)
+
+**The owner's words.** "tell Reachy to sleep failed a couple times, you need to ensure it works" and "improve the reachy memory system, you are free to implement proven ones that can work for gpt-live model".
+
+**Sleep: what the robot showed.** In the visit of 2027-01-01 (robot log, counts only) Live handed three requests to the backend within a minute. The first two ended with no tool call and no error line; the third called `go_to_sleep` and the robot slept 6 s later. A response that completes without a call left no line in the log, so what was asked cannot be read back. A scripted caller then asked for sleep 16 times in 16 real sessions on the installed 1.52.1, ten wordings, six of them right after the wake greeting: every plain request reached the tool. 「今天先這樣，拜拜」 was taken as a goodbye, with no hand-over. Asked a second time in one session, the backend answered 「我已經去睡覺囉」 without the tool. So the miss is the backend answering in words, and it was not reproduced on demand.
+
+**Sleep: decisions.**
+- A plain sleep request that Live handed over and the backend finished without a call, or failed on, is carried out by the app: `LiveDelegation._recover_sleep` runs the same `go_to_sleep` tool, opens the farewell and asks Live for one goodbye. It needs Live's own hand-over first, so talk Live ignored (a parent sending a child to bed) never reaches it, and the whole sentence has to be the request: 「我要去睡覺了」 and 「妹妹，去睡覺」 do not match.
+- A backend answer without a tool now logs `Live backend answered without a tool`, so the next miss can be counted.
+
+**Memory: what was wrong under Live.** Four things, each found in the code or on the robot.
+1. The visit was never written down in Solo. The handler recorded a line only when it began with Reachy's name; in Solo nobody says it.
+2. Nothing was written at sleep unless a face had been recognized, which Live rarely does.
+3. The model that writes the visit note, `gpt-5-mini`, has been retired: every call answered 404 (robot, 2027-01-01). Record mode's summary used the same name.
+4. The voice model started every visit with no memory, and `recall` matched the query as an exact substring of facts that had been saved in English.
+
+**Memory: what the guide offers.** OpenAI's GPT-Live guides, read 2027-01-01: context the model needs from the start goes in `session.input` (up to 128 messages, 8,192 tokens); the application keeps the important facts and gives back the relevant ones; after a lost connection a new session is seeded with saved text. The shape chosen is the one ChatGPT's saved memories and the sleep-time consolidation of Letta and Mem0 use: a small store in the model's view from the first second, and a pass after the conversation that adds, corrects and drops.
+
+**Memory: decisions.**
+- **A brief at the start.** Every Live session starts with one developer message in `session.input`: the shared facts, visit notes first, newest first, at most 600 characters, labelled as background that the person's words override (`memory.memory_brief`; `LIVE_MEMORY_BRIEF=false` turns it off). A session that reconnects inside a visit also gets the last eight lines of that visit. Record mode gets neither.
+- **The visit is recorded in Solo**, both sides, except while a Wi-Fi password is being spelled. Group still records only named requests.
+- **Consolidation at sleep, recognized or not.** One call to the backend's model (`gpt-6-luna`) returns a note for each recognized person as before, one shared visit note, up to four lasting facts in Taiwan Traditional Chinese, and the ids of facts the visit corrected. The app applies it: only ids it showed can be dropped, the cap is enforced in code, sensitive kinds are excluded in the prompt. With exactly one person recognized the new facts go to that person, otherwise to the shared store. The store keeps the two newest visit notes, and they never push out a fact. The visit is saved to the existing pending file before the call and removed after it, so a stop in between costs nothing.
+- **Recall that finds things.** It ranks by shared character pairs over the shared facts and visit notes, and over a person's facts only while the robot recognizes that person; it returns at most four, and says when nothing matched. The check of the caller's wording is gone: Live hears the question, often before its caption exists, and 「我的狗叫什麼？」 holds no memory word.
+- **Saving by voice** stays for 「幫我記住…」 and 「把…忘掉」. Facts are saved in Taiwan Traditional Chinese.
+- No new file, dependency or store format. The PRD's non-goal is reworded to allow this bounded design.
+
+**Sizes.** Backend instructions 2,203 → 2,196 bytes. Voice prompt, Solo, default persona: 3,418 → 3,530. The brief adds at most 600 characters as its own message.
+
+**Evidence.** Offline: 2816 passed, 30 skipped; ruff and mypy clean. On the robot, app stopped, scripted caller, made-up facts in a temporary store, the new text laid over the installed 1.52.1: [the test log](docs/live-tests.md). The session accepted the brief and stayed silent until spoken to; 「我的狗叫什麼名字？」 and 「上次我們聊到哪裡？」 were answered from it with no hand-over; an unknown film was handed over and answered 「我不記得」; a fact was saved in Chinese and another forgotten. The consolidation prompt on `gpt-6-luna`, three made-up visits: 4.3 s, 2.3 s and 1.7 s; the family visit gave a visit note, three facts and the right id to drop, and left the Wi-Fi password out; a visit of commands and one of TV speech gave nothing.
+
+**Not installed.** The 1.53.0 wheel (SHA-256 `a8a5131cc24564e729d4498e9f8f612e8adbca35280eea4ef64c953492be87c9`) is built. Copying it to the robot was refused by the session's permission check and waits for the owner's word. `release-1530/` on the robot holds the 1.52.1 wheel and an instance backup. The robot runs 1.52.1: it has none of this entry.
+
+**Not verified.** The sleep recovery, the new recall, the Solo recording, the reconnect lines and the writing of a consolidation into the store have run only in offline tests. A person's voice in the room. Whether a real evening's talk gives notes worth having: the first visits' notes should be read on the robot.
+
+**Known limits.** Facts saved before today in English match only a query that shares their words. A visit interrupted between writing its facts and clearing the pending file is summarized again at the next start. Each sleep now makes one model call of a few seconds after the robot is already resting.

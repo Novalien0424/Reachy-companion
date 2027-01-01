@@ -1,5 +1,26 @@
 # Reachy Mini Live tests
 
+## 1 January 2027, later: sleep and memory (1.52.1 installed, 1.53.0 text)
+
+Same method as the section below: a synthetic Taiwan Mandarin caller into real sessions on the robot, app stopped, tools as stand-ins. `scripts/live_voice_trial.py` now also prints what the backend answered, opens with the wake greeting on `TRIAL_GREETING=1`, and with `facts` in the plan starts the session with made-up memories in a temporary store, against which `memory` runs for real.
+
+| What was said | Sessions | Result |
+| --- | --- | --- |
+| 「去睡覺」「你可以去睡覺了」「晚安，去睡吧」「瑞奇，睡覺」「好了，你休息吧」「關機」「我要出門了，你先睡」「睡覺」「去睡覺吧，晚安」, after one opening line | 9 | `go_to_sleep` each time, 1 to 2 s after the hand-over |
+| 「今天先這樣，拜拜」 | 1 | a goodbye, no hand-over, Reachy stays awake |
+| The same plain wordings right after the wake greeting | 6 | `go_to_sleep` each time |
+| 「去睡覺」 again in the session where it had just worked | 1 | backend answers 「我已經去睡覺囉」, no tool |
+| Session start with five made-up memories, then silence | 1 | no error, Reachy silent until spoken to |
+| 「我的狗叫什麼名字？」, 「上次我們聊到哪裡？」 | 1 | answered from the brief, no hand-over |
+| 「你記得我最喜歡的電影嗎？」 (not in the store) | 1 | handed over, 「我不記得…」 |
+| 「幫我記住，我下禮拜三要去看牙醫」, 「我不考多益了，把那件事忘掉」 | 1 | `memory save` in Chinese, `memory forget`; the store held the change |
+
+The sleep sessions ran on the installed 1.52.1 as it is. The memory session laid the 1.53.0 prompt text and brief over it; the installed `recall` was the old one and was not called.
+
+The consolidation prompt was sent to `gpt-6-luna` from the robot with three made-up visits. A family visit (a trip, a changed exam plan, a child's hobby, a Wi-Fi password): 4.3 s, a visit note, three facts, the changed fact's id to drop, no password. A visit of commands only: 2.3 s, nothing. TV speech and one sleep request: 1.7 s, nothing. `gpt-5-mini`, the default until 1.52.1, answered 404 "deprecated" three times.
+
+Not run on the robot: the 1.53.0 code itself. Its copy was refused by the session's permission check.
+
 ## 1 January 2027, versions 1.52.0 and 1.52.1
 
 **Method.** `scripts/build_live_voice_trial.py` turned a plan of sentences into Taiwan Mandarin speech (macOS voice Meijia, level-normalised, with low room noise). `scripts/live_voice_trial.py` ran on Wireless with the app stopped and fed that speech to a real GPT-Live-1.2 session in Solo, with the installed voice prompt, backend instructions, tool list, turn guard and `LiveDelegation` rails. Music was real: search, fetch and the robot's speaker through the daemon. Every other tool was a stand-in that recorded its call. No microphone, camera or motor was used, no email was sent and no Drive file was touched. Three runs used the 1.52.1 text over the installed 1.52.0 package; the last used 1.52.0 as installed.

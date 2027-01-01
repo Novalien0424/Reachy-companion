@@ -16,6 +16,10 @@ stretched and is captioned as one word. `TRIAL_INPUT=typed` sends text.
 
 It prints the caller's captions, Reachy's words and each tool call. The
 sentences are the plan's own, so nothing from the household is in the output.
+`TRIAL_GREETING=1` opens the session as the app does on the first connection
+of a visit, with the wake greeting. A plan with `facts` starts the session
+with those made-up memories in a temporary store, as the app starts one with
+the household's, and runs `memory` and `recall` for real against that store.
 """
 import os
 import sys
@@ -36,6 +40,8 @@ from dotenv import load_dotenv
 
 UTTERANCES: list = []  # filled in by the builder
 OVERRIDE: dict | None = None  # filled in by the builder
+FACTS: list = []  # filled in by the builder: made-up shared memories, newest first
+BRIEF: str = ""  # filled in by the builder: the tree's startup memory text for FACTS
 
 inst = Path.home() / ".config" / "reachy_companion"
 load_dotenv(inst / ".env")
@@ -62,7 +68,7 @@ if OVERRIDE:
     tool_context._PARAMETER_DESCRIPTIONS.update(OVERRIDE["parameters"])
     behavior.backend_instructions = lambda: OVERRIDE["backend"]
     delegation.backend_instructions = behavior.backend_instructions
-REAL = set(os.getenv("TRIAL_REAL", "music").split(","))
+REAL = set(os.getenv("TRIAL_REAL", "music,memory" if FACTS else "music").split(","))
 MODE = ConversationMode.ONE_ON_ONE
 TYPED = os.getenv("TRIAL_INPUT") == "typed"
 typed = {"ms": 1000}
@@ -93,6 +99,8 @@ def canned(name, args):
         return {"ok": False, "error": "測試中，相機沒有接上。", "direction_requested": args.get("direction")}
     if name == "youtube":
         return {"ok": True, "status": "playing", "title": args.get("query")}
+    if name == "go_to_sleep":
+        return {"status": "sleeping_soon", "farewell_context": {"reason": "user_asked_to_end_the_interaction", "listening_stopped": True, "person": None}}
     if name.endswith("get_time"):
         return {"ok": True, "local_time": "2027-01-01 17:30", "weekday": "Friday"}
     return {"ok": True, "status": "done"}
@@ -114,8 +122,15 @@ for tool in core.ALL_TOOLS.values():
 
 robot = MagicMock()
 robot._daemon_http_url = "http://127.0.0.1:8000"
+# With made-up memories the store is a temporary one: the household's own is not read or written.
+memory_home = tmp / "instance" if FACTS else inst
+if FACTS:
+    from reachy_companion.memory import add_memory_fact
+
+    for fact in reversed(FACTS):
+        add_memory_fact(memory_home, fact)
 deps = core.ToolDependencies(
-    robot, MagicMock(), instance_path=inst, camera_enabled=True, face_recognizer=MagicMock(),
+    robot, MagicMock(), instance_path=memory_home, camera_enabled=True, face_recognizer=MagicMock(),
     set_conversation_mode=MagicMock(), go_to_sleep=MagicMock(), begin_sleep=MagicMock(),
 )
 
@@ -136,6 +151,8 @@ async def main() -> int:
     peer = LivePeer(lambda data: None)
 
     async def send(event):
+        if str(event.get("type", "")).endswith(".append"):
+            say("  APPEND", event["type"].split(".")[1] + ":", str(event.get("content"))[:80])
         await peer.send(event)
 
     bridge = delegation.LiveDelegation(
@@ -157,6 +174,20 @@ async def main() -> int:
         "speech_eagerness": "medium", "delegation": bridge.config(),
         "instructions": voice_prompt(),
     }
+    opening = []
+    if BRIEF:
+        opening.append(BRIEF)
+    elif FACTS:
+        from reachy_companion.memory import memory_brief
+
+        opening.append(memory_brief(memory_home))
+    if os.getenv("TRIAL_GREETING"):
+        # The app's own first connection of a visit: the wake greeting rides in session.input.
+        from reachy_companion.live.handler import _WAKE_GREETING
+
+        opening.append(_WAKE_GREETING)
+    if opening:
+        session["input"] = [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]} for text in opening if text]
     await peer.connect(_key(), session)
     texts = {"user": "", "assistant": ""}
     stop = asyncio.Event()
@@ -181,6 +212,14 @@ async def main() -> int:
                 texts["assistant"] += event["delta"]
             elif kind == "session.delegation.created":
                 say("  DELEGATED")
+            elif kind == "response.event":
+                nested = event.get("event") or {}
+                item = nested.get("item") or {}
+                if nested.get("type") == "response.output_item.done" and item.get("type") == "message":
+                    words = "".join(str(part.get("text", "")) for part in item.get("content") or [])
+                    say("  BACKEND said:", words[:160])
+                elif nested.get("type") in ("response.failed", "response.incomplete", "response.cancelled"):
+                    say("  BACKEND", nested.get("type"))
             elif kind == "session.started":
                 say("session started")
             elif kind in ("error", "transport.error"):
@@ -254,6 +293,10 @@ async def main() -> int:
         except Exception as exc:
             say("cleanup stop failed", type(exc).__name__)
         peer.close()
+        if FACTS:
+            from reachy_companion.memory import list_memory_facts
+
+            say("store now:", [fact.text for fact in list_memory_facts(memory_home)])
         shutil.rmtree(tmp, ignore_errors=True)
     return 0
 

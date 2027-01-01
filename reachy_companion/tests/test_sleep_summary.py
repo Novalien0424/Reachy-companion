@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from reachy_companion import people, sleep_summary
+from reachy_companion import memory, people, sleep_summary
 from reachy_companion import huggingface_realtime as hf_mod
 from reachy_companion.face_id import Identification
 from reachy_companion.tools.core_tools import ToolDependencies
@@ -443,18 +443,19 @@ def test_write_sleep_summaries_keeps_a_guest_recognized_inside_the_tail(tmp_path
     assert people.facts_for_person(tmp_path, "雲霓") != []
 
 
-def test_write_sleep_summaries_with_every_guest_stale_makes_no_call(tmp_path: Path) -> None:
-    """Nobody left inside the window: no model call at all, and nothing written.
+def test_write_sleep_summaries_with_every_guest_stale_names_nobody(tmp_path: Path) -> None:
+    """Nobody left inside the window: the visit is consolidated, but for no person.
 
-    The filter runs before the client is built, so an all-stale run costs no
-    token and no network — it is the same no-op as an empty guest list.
+    The stale guest is not named to the model, and a summary it returns for her
+    anyway is not written.
     """
-    client, fake = _client(json.dumps({"小諾": "聊到考試"}))
+    client, fake = _client(json.dumps({"people": {"小諾": "聊到考試"}, "visit": ""}))
     deps = _long_visit_deps(tmp_path, "小諾")
     _seen_hours_ago(deps, "小諾", 11.0)
 
     assert asyncio.run(sleep_summary.write_sleep_summaries(deps, client=client)) == 0
-    assert not fake.calls
+    assert len(fake.calls) == 1
+    assert "小諾" not in fake.calls[0]["messages"][1]["content"]
     assert people.facts_for_person(tmp_path, "小諾") == []
 
 
@@ -631,3 +632,93 @@ async def test_handler_shutdown_after_sleep_request_summarizes_once(tmp_path: Pa
     # The summarizer call can take seconds: the daemon's speaker must already be
     # stopped when it starts, or music plays on with Reachy asleep.
     assert order == ["music_stop", "summary", "music_stop"]
+
+
+# --- consolidation into long-term memory --------------------------------------
+
+
+def _answer(**fields: Any) -> str:
+    return json.dumps({"people": {}, "visit": "", "add": [], "drop": [], **fields}, ensure_ascii=False)
+
+
+def _write(deps: ToolDependencies, payload: str) -> tuple[int, _FakeCompletions]:
+    client, fake = _client(payload)
+    return asyncio.run(sleep_summary.write_sleep_summaries(deps, client=client)), fake
+
+
+def _shared(tmp_path: Path) -> list[str]:
+    return [fact.text for fact in memory.list_memory_facts(tmp_path)]
+
+
+def test_a_visit_with_nobody_recognized_reaches_the_shared_store(tmp_path: Path) -> None:
+    """Live rarely recognizes anyone; the visit note and its facts go to the household."""
+    written, fake = _write(_visit_deps(tmp_path), _answer(visit="聊到下週的考試", add=["下週要考試", "喜歡爵士樂"]))
+    assert written == 3
+    assert set(_shared(tmp_path)) == {sleep_summary.format_last_chat_fact("聊到下週的考試"), "下週要考試", "喜歡爵士樂"}
+    assert people.list_people(tmp_path) == []
+    assert "user: 我下週要考試" in fake.calls[0]["messages"][1]["content"]
+
+
+def test_added_facts_belong_to_the_only_person_present(tmp_path: Path) -> None:
+    """With exactly one name the facts are theirs; with two nobody is guessed."""
+    written, _ = _write(
+        _visit_deps(tmp_path / "one", "小諾"), _answer(people={"小諾": "聊到考試"}, visit="聊到考試", add=["下週要考試"])
+    )
+    assert written == 3
+    assert "下週要考試" in [f.text for f in people.facts_for_person(tmp_path / "one", "小諾")]
+    assert _shared(tmp_path / "one") == [sleep_summary.format_last_chat_fact("聊到考試")]
+
+    _write(_visit_deps(tmp_path / "two", "小諾", "雲霓"), _answer(add=["下週要考試"]))
+    assert _shared(tmp_path / "two") == ["下週要考試"]
+    assert people.facts_for_person(tmp_path / "two", "小諾") == []
+
+
+def test_drop_removes_only_ids_the_model_was_shown(tmp_path: Path) -> None:
+    """A correction replaces its fact; a visit note or an invented id cannot be dropped."""
+    old = memory.add_memory_fact(tmp_path, "考試在週五")
+    memory.add_memory_fact(tmp_path, "考試在週五之後要慶祝")
+    note = memory.add_visit_note(tmp_path, "上次聊天（8月1日）：聊了機器人", 1000.0)
+    assert old is not None and note is not None
+    written, fake = _write(_visit_deps(tmp_path), _answer(add=["考試改到週一"], drop=[old.id, note.id, "m_nope"]))
+    assert written == 1
+    assert set(_shared(tmp_path)) == {"考試改到週一", "考試在週五之後要慶祝", note.text}
+    prompt = fake.calls[0]["messages"][1]["content"]
+    assert f"[{old.id}] 考試在週五" in prompt
+    assert note.id not in prompt and "聊了機器人" not in prompt
+
+
+def test_added_facts_are_capped_normalized_and_deduplicated(tmp_path: Path) -> None:
+    """The limits hold in code, whatever the model returns."""
+    memory.add_memory_fact(tmp_path, "Likes jazz")
+    add = ["likes  JAZZ", "  ", "事 一", "事  一", "上次聊天：假的", "事二", "事三", "事四", "事五"]
+    written, _ = _write(_visit_deps(tmp_path), _answer(add=add))
+    assert written == sleep_summary.MAX_ADDED_FACTS == 4
+    assert set(_shared(tmp_path)) == {"Likes jazz", "事 一", "事二", "事三", "事四"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"people": ["小諾"]},
+        {"people": None},
+        {"visit": {"text": "x"}},
+        {"add": "一句話"},
+        {"add": [1, None, {"fact": "x"}]},
+        {"drop": [["m_1"], {}, 3]},
+        {"drop": "m_1"},
+    ],
+)
+def test_a_malformed_field_is_ignored_and_the_rest_is_written(tmp_path: Path, fields: dict[str, Any]) -> None:
+    """One bad field never costs the visit the good ones."""
+    good = {"visit": "聊到考試"} if "visit" not in fields else {"add": ["下週要考試"]}
+    written, _ = _write(_visit_deps(tmp_path, "小諾"), _answer(**{**good, **fields}))
+    assert written == 1
+
+
+def test_a_visit_without_a_user_line_makes_no_call(tmp_path: Path) -> None:
+    """A greeting nobody answered is not a visit worth a model call."""
+    deps = _deps(instance_path=str(tmp_path))
+    sleep_summary.record_transcript(deps, "assistant", "嗨，老朋友！")
+    written, fake = _write(deps, _answer(visit="不該寫入"))
+    assert written == 0 and not fake.calls
+    assert _shared(tmp_path) == []
