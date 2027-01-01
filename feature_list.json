@@ -37,8 +37,8 @@
       "behavior": "The settings page can be used from a browser on a Tailscale address. SETTINGS_ALLOW_TAILNET=false closes it. The daemon's page keeps the SDK rule.",
       "verification": "From a device on the tailnet, open the settings page by the robot's tailnet address with the app running, change the conversation mode and see it change.",
       "state": "implemented-unverified",
-      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Installed 2026-12-31: on the robot's SDK the installed package turns a tailnet origin from refused to accepted. Not opened in a browser. 2027-01-01, 1.51.1 running: port 7860 timed out over the tailnet address; cause not examined.",
-      "next": "Run the verification when the owner asks."
+      "evidence": "Offline, 2026-12-31: tests/test_tailnet.py runs the SDK 1.16.0 guard and /rpc server; a tailnet origin is refused before and accepted after, a public origin and a host name stay refused. Installed 2026-12-31: on the robot's SDK the installed package turns a tailnet origin from refused to accepted. Not opened in a browser. 2027-01-01: port 7860 cannot be reached from the development Mac over Tailscale because the tailnet access policy rejects it (the Mac's Tailscale log: `rejected due to acl`); ports 22 and 8000 are allowed. Not an app fault (D-069).",
+      "next": "The owner allows tcp:7860 to the robot's tag in the tailnet policy; then open the page from a tailnet browser with the app running."
     },
     {
       "id": "APP-1500-DAEMON-1160",

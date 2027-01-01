@@ -19,8 +19,14 @@ the app stopped. Unit tests on the Mac cannot show this class of fault: its
 GStreamer does not have it.
 
 A new home network is saved on the robot and it is on it now; the phone tether
-stays saved. The settings page did not answer on port 7860 over the tailnet
-address; not examined.
+stays saved.
+
+Port 7860 over Tailscale is refused by the tailnet access policy, not by the
+app (the Mac's Tailscale log says `rejected due to acl`; 22 and 8000 pass). The
+owner has to allow `tcp:7860` to the robot's tag; the policy API token in the
+owner's deploy tooling has expired. The root `.env` now points at the robot's
+Tailscale address. Use the address, not the name: the daemon refuses a host
+name that is not `.local`.
 
 # Session handoff — 2027-01-01 (1.51.0 installed)
 
