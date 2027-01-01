@@ -1,3 +1,27 @@
+# Session handoff — 2027-01-01 (1.52.1 built, not installed; 1.52.0 on the robot passes the scripted caller)
+
+After 1.52.0 the owner asked that the old skills be shown to work and that the
+new text follow the GPT-Live prompting guide. D-071 and the first section of
+`docs/live-tests.md` have what was done.
+
+On the robot: 1.52.0, app stopped, asleep. A synthetic caller spoke seven
+sentences to it in a real session: recognise, email read-back and yes, Drive
+list, face enrolment and a YouTube song on the speaker all reached their tools,
+and the song played. Stand-ins took the place of the camera, recognizer,
+motors, SMTP and Drive.
+
+1.52.1 is on `main` and built: shorter tool and backend text, the restored
+skills named in the voice prompt, and 「你認得我嗎」 handed to the face tool.
+Wheel SHA-256 `cd4f1b2279e12d7996ff34b070ccd0715d5ba412bb23ddc100fcb00d33d58e0c`.
+Copying it to the robot was refused by that session's permission check; it
+needs the owner's word. `release-1521/` on the robot already holds the 1.52.0
+wheel and a checked instance backup. After the install, run the release
+checks, then a short scripted caller with no override:
+`scripts/build_live_voice_trial.py PLAN.json OUT.py`, and pipe OUT.py to the
+apps Python over SSH.
+
+Still for the owner, in the room: the sentences in the handoff below, by voice.
+
 # Session handoff — 2027-01-01 (1.52.0 installed: speaker music, faces, looks, email and Drive writes)
 
 The owner reported that Reachy cannot play YouTube or music on its own speaker

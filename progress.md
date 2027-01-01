@@ -5,6 +5,15 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.52.1 built, not installed; the skills shown by a scripted caller, 2027-01-01.**
+Asked to make sure the old skills work and to keep the new text short, a
+synthetic caller spoke 40 sentences into real sessions on the robot, with music
+real and the other tools as stand-ins. The installed 1.52.0 passed its seven.
+The 1.52.1 text is about a third shorter for the restored skills, names them to
+the voice model, and hands 「你認得我嗎」 to the face tool, the one sentence that
+had been answered without looking. The wheel copy to the robot was refused by
+the session's permission check. See D-071.
+
 **1.52.0 installed, nobody has spoken to it yet, 2027-01-01.** The owner could
 not get YouTube or music on Reachy's speaker. The visit's log showed the
 request going to the TV tool, which fails away from home, and the `music` call
@@ -259,7 +268,7 @@ against the Opus 5.5 guidance. No code changed, and the robot is untouched.
 
 ## Next action
 
-Run the `LIVE-1520-*` sentences with the owner on 1.52.0 and read that visit's
+Install 1.52.1 on the owner's word (D-071). Run the `LIVE-1520-*` sentences with the owner and read that visit's
 tool lines afterwards (D-070). Ask whether to upgrade yt-dlp and add a
 JavaScript runtime on the robot.
 

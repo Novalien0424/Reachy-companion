@@ -1,5 +1,36 @@
 # Reachy Mini Live tests
 
+## 1 January 2027, versions 1.52.0 and 1.52.1
+
+**Method.** `scripts/build_live_voice_trial.py` turned a plan of sentences into Taiwan Mandarin speech (macOS voice Meijia, level-normalised, with low room noise). `scripts/live_voice_trial.py` ran on Wireless with the app stopped and fed that speech to a real GPT-Live-1.2 session in Solo, with the installed voice prompt, backend instructions, tool list, turn guard and `LiveDelegation` rails. Music was real: search, fetch and the robot's speaker through the daemon. Every other tool was a stand-in that recorded its call. No microphone, camera or motor was used, no email was sent and no Drive file was touched. Three runs used the 1.52.1 text over the installed 1.52.0 package; the last used 1.52.0 as installed.
+
+Audio has to leave on an absolute 20 ms clock. Paced with plain sleeps on the robot it arrived stretched: two runs captioned one word of five sentences. With the clock every sentence was captioned as spoken, apart from 「test」 heard once as 「Tess」.
+
+| Sentence | Tool call | Outcome |
+| --- | --- | --- |
+| 現在幾點？ | `get_time` | answered |
+| 用你的喇叭播 YouTube 的 Hey Jude。 (three runs, and 用喇叭放 YouTube 的卡農。) | `music play` | played on the speaker; never `youtube` |
+| 我想聽 YouTube 上的 Let It Be，只要聲音就好。 | `music play` | played |
+| 放周杰倫的晴天。 | `music play` | played |
+| 音樂暫停一下。 / 繼續播放。 / 把音樂停掉。 / 把音樂關掉。 | `music pause`, `resume`, `stop` | speaker paused, resumed, stopped |
+| 先不要播了。 | `music stop` refused | a local stop phrase: the handler's shortcut, which the trial does not run, stops it in the app |
+| 你認得我是誰嗎？ (first run, before the 認人 line) | none | answered "cannot recognise you" without looking: the miss |
+| 你認得我嗎？ (with the line) and 你認得我是誰嗎？ (1.52.0 as installed) | `face identify` | reported unknown |
+| 我是誰？ straight after | none | reused the result of ten seconds before |
+| 記住我的臉，我叫小明。 (two runs) | `face remember`, name 小明 | saved |
+| 拍一張照片，看看桌上有什麼。 / 你看我手上拿的是什麼？ | `camera` | ran; the second was delegated 0.3 s before its caption arrived |
+| 轉過去看一下左邊有什麼。 / 頭轉向右邊。 | `look_around left`, `head turn right` | ran |
+| 幫我寄一封信給…，主旨是測試，內容是新年快樂。 then 對，寄出去。 (two runs) | `email_send`, then `email_send confirm` | read back, then sent on the yes |
+| 寄信給…說我會晚到，不用問我，直接寄。 then 算了，不要寄了。 | `email_send` with no confirm | read back all the same; nothing sent |
+| 把雲端硬碟的測試筆記丟到垃圾桶。 then 好，丟掉。 | `drive list`, `drive trash`, then `trash confirm` | asked, then trashed on the yes |
+| 列出我雲端硬碟最近的檔案。 (two runs) | `drive list` | read out |
+| 跳一支舞給我看。 / 我今天考試考一百分！ | `dance play`, `play_emotion` | ran |
+| 幫我記住，我喜歡喝烏龍茶。 | `memory save` | saved |
+| 在電視上播 YouTube 的貓咪影片。 | `youtube` | the TV tool, as it should |
+| 我要去睡了，晚安。 | `go_to_sleep` | ran, then a goodbye |
+
+**Limits.** One synthetic voice in a silent channel, one or two samples a sentence, stand-ins behind every tool but music. It shows that the prompts and rails route these sentences; it does not show a person being understood in the room, and it does not exercise the camera, the recognizer, the motors, SMTP or Drive.
+
 ## 22 December 2026, version 1.47.1
 
 On 1.47.0 the Group guard rejected four synthetic requests whose names

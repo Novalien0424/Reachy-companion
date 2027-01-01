@@ -9,6 +9,12 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.52.1] — 2027-01-01 · The same skills in shorter prompt text (built, not yet installed)
+
+- The text Reachy's session carries for the restored skills is about a third shorter, after OpenAI's GPT-Live prompting guide: each rule is said once.
+- Reachy's own prompt now names face remembering, email and Drive as things to hand off, and checks 「你認得我嗎」 with the face tool before answering.
+- A scripted caller (`scripts/live_voice_trial.py`) speaks test sentences into a real session on the robot and shows which tool each one reaches.
+
 ## [1.52.0] — 2027-01-01 · Music from YouTube on Reachy's own speaker, and faces, looking, email and Drive work again
 
 - A song can be found again. A YouTube setting on the robot had gone stale and made every song search fail; the app now tries once more without it.

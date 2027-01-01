@@ -3771,3 +3771,32 @@ So the speaker path was broken twice over: the request did not reach `play_music
 **Not verified.** Everything by voice: which tool the backend picks for a spoken request, the read-backs, face enrolment in the room, how the microphone behaves while music plays. No email was sent and no Drive file was touched. The one 403 above: yt-dlp on the robot is 2026.08.19 and has no JavaScript runtime, which it warns will cost formats; 2026.12.12 is current. A newer yt-dlp and a runtime are a dependency change in the shared apps environment and wait for the owner's word. `draw_picture` is not in the Live list on the robot as configured away from home; it was not in this work.
 
 **During the diagnosis** the robot's log was read over SSH several times while a visit was open. D-065 found that a login and a wide journal search can be heard as cut speech; if that visit sounded broken between 08:10 and 08:21 robot time, this is the likely cause. No SSH was opened again until the app had stopped.
+
+## D-071 — The restored skills in short text, and a scripted caller to prove them (1.52.1, 2027-01-01)
+
+**The owner's words.** "ensure all old reachy skill really works" and "must follow gpt-live prompt guide to make it short and compact".
+
+**What the guide asks.** OpenAI's [GPT-Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting), read on 2027-01-01: keep the conversation prompt short and put the workflows in the backend; list the backend's capabilities in the Delegation policy, because the voice model hands off only what the list names; the application, not the prompt, checks permissions and confirmations.
+
+**What 1.52.0 sent.** It added 1.7 KB to the session for five restored skills, and said the confirmation rule three times for email and Drive: in the backend instructions, the tool description and the parameter. The voice prompt's capability list did not name email or Drive at all.
+
+**Decisions.**
+- Each rule is said once. The backend instructions carry the procedures in one line each; a tool description says what the tool is for and what it returns; `needs_confirmation` is described where it is returned. The rail in `LiveDelegation` enforces it whatever the text says (D-070).
+- The voice prompt names the restored skills in its list (認人記臉、寄信、雲端硬碟), reads a confirmation aloud for all three kinds, and hands off 「你認得我嗎」 before answering. In the first trial that question was answered from the conversation with no tool call.
+- A test holds a budget a little above today's sizes, so added wording has to replace wording.
+- `scripts/live_voice_trial.py` and its builder are kept. Earlier trials were described in [the test log](docs/live-tests.md) and their scripts were not kept.
+
+| Sent to the session | 1.51.1 | 1.52.0 | 1.52.1 |
+| --- | --- | --- | --- |
+| Backend instructions, bytes | 2,038 | 2,407 | 2,203 |
+| Live tool descriptions, bytes | 4,986 | 6,130 | 5,533 |
+| Parameter descriptions, bytes | 1,408 | 1,634 | 1,570 |
+| Voice prompt, Solo, offline measure, bytes | | 2,942 | 3,040 |
+| Whole Solo startup in the offline measure, bytes | | 19,546 | 18,779 |
+
+**Evidence.** Offline: 2769 passed, 30 skipped; ruff and mypy clean. On the robot, app stopped, a synthetic Taiwan Mandarin caller into real sessions, 40 sentences in four runs: see [the test log](docs/live-tests.md). With the 1.52.1 text every request reached its tool except 「你認得我是誰嗎」 in the first run, which led to the 認人 line; with the line it did. The log explains the two other sentences that show no call. The installed 1.52.0 passed its seven. Music was real each time: found, fetched, played on the speaker, paused, resumed and stopped through the daemon.
+
+**Not installed.** The 1.52.1 wheel (SHA-256 `cd4f1b2279e12d7996ff34b070ccd0715d5ba412bb23ddc100fcb00d33d58e0c`) is built. Copying it to the robot was refused by the session's permission check and waits for the owner's word. `release-1521/` on the robot holds the 1.52.0 wheel and a checked instance backup. The robot runs 1.52.0, which the last run shows working.
+
+**Not verified.** A person's voice in the room, the real camera, face recognizer, motors, SMTP and Drive: the trial used stand-ins for all of them, and no email was sent. The handler's own paths (local stop shortcut, playback gating, video) are outside the trial.
+

@@ -148,3 +148,20 @@ def test_unknown_tool_annotations_are_preserved():
     assert compacted == original
     assert compacted is not original
     assert compacted["parameters"] is not original["parameters"]
+
+
+def test_restored_skills_are_named_to_the_voice_model_and_the_text_stays_short(tmp_path):
+    """Live hands off only what its prompt lists; the backend text carries the procedure once (D-071)."""
+    from reachy_companion.live import tool_context
+    from reachy_companion.live.behavior import build_instructions, backend_instructions
+
+    voice = build_instructions(tmp_path, ConversationMode.ONE_ON_ONE, False)
+    for phrase in ("認人記臉、寄信、雲端硬碟", "先委派認人再答", "確認 Wi-Fi、寄信或雲端硬碟"):
+        assert phrase in voice
+    backend = backend_instructions()
+    assert "說 YouTube 也一樣" in backend and "face remember" in backend
+    # Budgets a little above the 1.52.1 sizes, so added wording has to replace wording.
+    assert len(backend.encode("utf-8")) < 2300
+    assert sum(len(text.encode("utf-8")) for text in tool_context._DESCRIPTIONS.values()) < 5700
+    for name in ("face", "music", "youtube", "drive", "email_send"):
+        assert len(tool_context._DESCRIPTIONS[name]) < 430, name
