@@ -38,7 +38,7 @@ Logging here is status codes only; titles never reach a log line.
 from __future__ import annotations
 import asyncio
 import logging
-from typing import Any, Dict, List, Awaitable
+from typing import Any, Dict, List, Awaitable, Coroutine
 
 from reachy_companion.hanova import nas, settings, tv_session
 from reachy_companion.hanova.ha_client import (
@@ -70,17 +70,48 @@ def _tv_entity() -> str:
     return settings.cast_entity()
 
 
-async def _no_tv() -> None:
-    """Stand in for the TV half when Home Assistant is not set up."""
-    return None
+# How long a stop or pause that did its work on the speaker waits for a TV Reachy
+# has nothing on. Away from home the TV must be found first: on 2027-01-02 「停」
+# stopped the song at once, then waited 7 s and answered that the TV was out of reach.
+_UNASKED_TV_S = 2.0
+_LATE: set["asyncio.Task[Dict[str, Any]]"] = set()
 
 
 async def _both(
-    speaker: Awaitable[Dict[str, Any]], tv: Awaitable[Dict[str, Any]] | None
+    speaker: Awaitable[Dict[str, Any]],
+    tv: Coroutine[Any, Any, Dict[str, Any]] | None,
+    *,
+    done: str = "",
+    tv_known: bool = True,
 ) -> tuple[Dict[str, Any], Dict[str, Any] | None]:
-    """Run the speaker and the TV halves at once; the TV half is None without Home Assistant."""
-    speaker_result, tv_result = await asyncio.gather(speaker, tv if tv is not None else _no_tv())
-    return speaker_result, tv_result
+    """Run the speaker and the TV halves at once; the TV half is None without Home Assistant.
+
+    With `done`, a speaker half that ends in that status and a TV with no video
+    of Reachy's on it make the TV half optional: it gets `_UNASKED_TV_S`, then
+    finishes unwatched, and a TV that cannot be reached is no failure. The TV
+    half comes back None then, as when no TV is set up.
+    """
+    if tv is None:
+        return await speaker, None
+    tv_task = asyncio.ensure_future(tv)
+    speaker_result = await speaker
+    if tv_known or not done or speaker_result.get("status") != done:
+        return speaker_result, await tv_task
+    finished, _ = await asyncio.wait({tv_task}, timeout=_UNASKED_TV_S)
+    if not finished:
+        _LATE.add(tv_task)
+        tv_task.add_done_callback(_late_done)
+        logger.info("the speaker %s; the TV, with nothing of ours on it, was not waited for", done)
+        return speaker_result, None
+    tv_result = tv_task.result()
+    return speaker_result, None if tv_result["result"] == "unreachable" else tv_result
+
+
+def _late_done(task: "asyncio.Task[Dict[str, Any]]") -> None:
+    _LATE.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.info("the TV half failed after its answer was no longer waited for (%s)",
+                    type(task.exception()).__name__)
 
 
 def _end_session_if_gone(tv: Dict[str, Any] | None, reason: str | None = None) -> None:
@@ -217,8 +248,9 @@ class StopMusic(Tool):
         logger.info("Tool call: stop_music")
         entity = _tv_entity()
         playing = tv_session.now_playing()
-        speaker, tv = await _both(PLAYER.stop(deps), stop_tv_playback(entity) if entity else None)
-        logger.info("stop_music: speaker %s, TV %s", speaker.get("status"), tv["result"] if tv else "not set up")
+        speaker, tv = await _both(PLAYER.stop(deps), stop_tv_playback(entity) if entity else None,
+                                  done="stopped", tv_known=playing is not None)
+        logger.info("stop_music: speaker %s, TV %s", speaker.get("status"), tv["result"] if tv else "no answer used")
 
         kept = tv is not None and tv["result"] == "stopped" and _keep_place(tv, playing)
         if tv is not None and tv["result"] in ("stopped", "not_playing"):
@@ -271,8 +303,9 @@ class PausePlayback(Tool):
         """Pause the speaker and the TV together, and read the TV back."""
         logger.info("Tool call: pause_playback")
         entity = _tv_entity()
-        speaker, tv = await _both(PLAYER.pause_by_user(deps), pause_tv_playback(entity) if entity else None)
-        logger.info("pause_playback: speaker %s, TV %s", speaker.get("status"), tv["result"] if tv else "not set up")
+        speaker, tv = await _both(PLAYER.pause_by_user(deps), pause_tv_playback(entity) if entity else None,
+                                  done="paused", tv_known=tv_session.active())
+        logger.info("pause_playback: speaker %s, TV %s", speaker.get("status"), tv["result"] if tv else "no answer used")
         # Paused still counts as on screen (plan W3); only a TV that left playback ends the session.
         _end_session_if_gone(tv)
 

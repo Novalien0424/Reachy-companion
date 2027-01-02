@@ -1,5 +1,25 @@
 # Reachy Mini Live tests
 
+## 2 January 2027: one day's journal, and the camera measured (D-075)
+
+The journal of the day: 26 visits, 115 requests handed over, 24 sleeps by voice and 2 by the idle timer, all carried out.
+
+| Seen | Count | Reading |
+|---|---|---|
+| `No frame available from camera` after 23 and 24 ms | 2 of 10 stills | one empty 20 ms pull; fixed in 1.54.2 |
+| `stop_music: speaker stopped, TV unreachable`, 7 s, `confirmed=False` | 1 of 1 | waited for a TV nobody mentioned; fixed in 1.54.2 |
+| `result=error` after 0 to 1 ms, no reason logged | 3 | the gate is named from 1.54.2 |
+| antenna wake within 7 s of a sleep | 9 of 25 | touches: see below |
+
+Measured on the robot, app stopped, nothing installed:
+
+| Test | Result |
+|---|---|
+| Motors on, sleep pose held 5 s, torque cut, antennas sampled | largest shift 0.002 rad; the daemon's touch detector needs 0.25; no wake |
+| 60 single still pulls, no other reader | 0 empty |
+| 60 single still pulls, a second reader at 15 frames a second | 34 empty |
+| 60 stills with the 1.54.2 retry, same second reader | 0 empty, at most 4 tries, slowest 222 ms |
+
 ## 2 January 2027: 1.54.0 installed; the Samsung TV, first real casts
 
 Scripted caller on the installed 1.54.0, app idle, a temporary store of 26 made-up facts.

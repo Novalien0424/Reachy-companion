@@ -1,4 +1,15 @@
-# Session handoff — 2027-01-02 (1.54.0 installed; 1.54.1 built for the Samsung, not installed)
+# Session handoff — 2027-01-02 (1.54.0 installed; 1.54.2 built, not installed)
+
+**Latest: 1.54.2 (D-075).** One day's journal was read on the owner's word.
+Fixed: the still retry (`tools/camera._grab_still`), the speaker stop that
+waited for an unmentioned TV (`tools/stop_music._both`), and a journal line
+naming the gate that refused a tool call (`live/delegation._refused`). No tool
+or prompt text changed. Measured and left alone: wakes right after a sleep
+(touches) and an 18-minute gap at one start (clock step after a power cycle).
+1.54.2 contains 1.54.1; install it in place of 1.54.1. Wheel SHA-256
+`ed0b0fd5223adf09981660954e24c7004c1905404ee78040bb09923077d33c88`; `release-1542/` on the robot has the 1.54.0
+wheel and an instance backup, and the copy waits for the owner's word. To read a day's journal:
+`journalctl -u reachy-mini-daemon --since … | grep reachy_companion`, app idle.
 
 1.53.0 went onto the robot on the owner's word and passed the scripted caller
 there (first section of `docs/live-tests.md`, D-072). The owner then asked for

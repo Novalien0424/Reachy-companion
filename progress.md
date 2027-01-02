@@ -5,6 +5,15 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.54.2 built, 2027-01-02.** The owner asked for the day's journal to be
+read and the faults worth fixing fixed, without more tool text. Three were
+(D-075): a still that failed when one camera pull came back empty, a stop of
+speaker music that waited 7 s for a TV nobody mentioned and then reported a
+problem, and refusals that left no reason in the log. Two suspicions were
+measured and dropped: the antennas do not move when torque is cut at the sleep
+pose, so the wakes right after a sleep were touches, and an 18-minute gap at
+one start was the clock stepping after a power cycle. 1.54.2 contains 1.54.1.
+
 **1.54.1 built; 1.54.0 installed, 2027-01-02.** 1.54.0 went onto the robot
 on the owner's word. Asked facts are saved dated and marked, and a fresh
 session answers from them (D-073, shown on the installed code). The owner then

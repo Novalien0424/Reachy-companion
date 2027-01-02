@@ -3906,3 +3906,26 @@ There is also the miss nobody can rule out: the backend answers 「記住了」 
 **Not installed: 1.54.1** (SHA-256 `40d58aa1d3105828d66e79abb152567097182572736a850b707d137a2662be1d`). `release-1541/` on the robot holds the 1.54.0 wheel and an instance backup; the copy of the new wheel waits for the owner's word. The robot runs 1.54.0, whose Samsung start fails as described.
 
 **Not verified.** A start from a closed app after Allow was chosen on the TV (whether the TV remembers the choice, and whether the launch alone plays the video). Whether YouTube open behind another input or app still reports `running`. A person's voice asking for a video. How long the Live helper waits for a tool: the closed-app case takes about 33 s.
+
+## D-075 — What one day's log showed, and the three things changed (1.54.2, 2027-01-02)
+
+**The owner's words.** "Check today's Reachy's log and there are some failed skills and command, identify the things worth doing and proceed to implement, but ensure it should not make skills too much".
+
+**What was read.** The daemon journal of 2027-01-02 (UTC), Companion lines only: 26 visits, 115 requests handed to the backend, 10 camera stills, one song. No tool, prompt or description text was added or changed: the three changes are in how existing tools behave.
+
+**Changed.**
+- **A still asks the camera again when a pull comes back empty.** Two of ten stills failed with `No frame available` after 23 and 24 ms; one was the photo of a photo-and-upload, so nothing was uploaded. The SDK's `read()` waits 20 ms, frames come every 33 ms or more, and the Live camera worker pulls from the same sink. `tools/camera._grab_still` now tries for up to 0.8 s with 30 ms between tries. `look_around` and the Drive photo use the same function.
+- **A stop or pause that did its work on the speaker does not wait for a TV with nothing of Reachy's on it.** 「停」 stopped a song at once, then waited 7 s for the TV half (away from home the TV is searched for first), and answered `ok: false` with advice about the remote. Now that TV half gets 2 s (`_UNASKED_TV_S`) and then ends unwatched, and a TV out of reach is no failure. The operator's rule of 2026-10-31 (stop stops everything) holds where it can: a TV that answers in time is stopped and named, and with nothing on the speaker, or a video of Reachy's on the TV, the tool waits and reports as before.
+- **A tool call refused before it runs names its gate in the journal.** Three calls read `result=error` after 0 to 1 ms (`look_around`, `head`, `play_emotion`), two of them repeated by the backend two seconds later with success, and nothing said which gate refused. One line, `Live tool refused reason=<gate>`, with the gate's name only. What the backend is told is unchanged.
+
+**Looked at and left.**
+- **Nine of 25 sleeps were followed by an antenna wake within 7 s.** The app's sleep move leaves torque on and the daemon cuts it as it frees the app slot, the moment its antenna watcher arms, so a jump at the cut would read as a touch. Measured on the sleeping robot (motors on, sleep pose held 5 s, torque cut, antennas sampled): they moved 0.002 rad against the 0.25 the watcher needs. Those wakes were touches.
+- **One start shows 18 minutes between the home probe and the session.** The app's process number was low and the start was the boot-time one: the robot had been powered off and on, and the clock stepped forward when time came back. Nothing waited.
+- **`Stop request … got no clean answer` at every sleep** is the shape of a stop that worked (plan rev 3 C1). **A second request right after `go_to_sleep`** is refused by design. **One sleep summary timed out** and was written at the next start.
+- **Seven requests of the first visit show no outcome:** that visit ran 1.53.0, which did not log an answer given without a tool.
+
+**Evidence.** Offline: 2898 passed, 30 skipped; ruff and mypy clean. On the robot, app stopped, with a second reader pulling frames at 15 a second as the app does: one pull came back empty 34 of 60 times; the 1.54.2 loop returned a frame 60 of 60, at most 4 tries, slowest 222 ms. With no second reader, 0 of 60 empty either way.
+
+**Not verified.** The stop change and the refusal line on the robot, and a person's photo-and-upload: they need 1.54.2 installed.
+
+**Not installed: 1.54.2** (SHA-256 `ed0b0fd5223adf09981660954e24c7004c1905404ee78040bb09923077d33c88`; it contains 1.54.1). `release-1542/` on the robot holds the 1.54.0 wheel and an instance backup; the copy of the new wheel waits for the owner's word.

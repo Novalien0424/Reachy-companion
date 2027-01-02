@@ -520,6 +520,67 @@ async def test_home_assistant_down_after_the_speaker_stopped_says_both(halves):
 
 
 @pytest.mark.asyncio
+async def test_a_song_stopped_with_nothing_of_ours_on_the_tv_is_a_plain_yes(halves):
+    """2027-01-02: 「停」 stopped the song, and a TV out of reach turned that into a failure."""
+    _stop(halves, _SPEAKER_STOPPED, _tv("unreachable", state=None))
+    tv_session.reset_for_tests()
+    out = await StopMusic()(deps=None)
+    assert out == {"ok": True, "status": "stopped", "stopped": ["speaker"], "speaker_title": "A Song"}
+
+
+@pytest.mark.asyncio
+async def test_a_song_stopped_does_not_wait_for_a_tv_with_nothing_of_ours(halves, monkeypatch):
+    """Away from home the TV is searched for first: the answer comes, and the TV half ends by itself."""
+    import asyncio
+
+    record = _stop(halves, _SPEAKER_STOPPED, None)
+    tv_session.reset_for_tests()
+    monkeypatch.setattr(stop_music, "_UNASKED_TV_S", 0.05)
+    release = asyncio.Event()
+
+    async def slow_tv(entity_id: str) -> Dict[str, Any]:
+        await release.wait()
+        record["tv_calls"] += 1
+        return _tv("unreachable", state=None)
+
+    monkeypatch.setattr(stop_music, "stop_tv_playback", slow_tv)
+    out = await asyncio.wait_for(StopMusic()(deps=None), timeout=2)
+    assert out["ok"] is True and out["stopped"] == ["speaker"] and record["tv_calls"] == 0
+    release.set()
+    await asyncio.gather(*stop_music._LATE)
+    await asyncio.sleep(0)
+    assert record["tv_calls"] == 1 and not stop_music._LATE
+
+
+@pytest.mark.asyncio
+async def test_a_song_stopped_still_stops_a_video_reachy_did_not_start(halves):
+    """The operator's rule holds when the TV answers: both are stopped and named."""
+    record = _stop(halves, _SPEAKER_STOPPED, _tv("stopped", "Somebody's video"))
+    tv_session.reset_for_tests()
+    out = await StopMusic()(deps=None)
+    assert out["ok"] is True and out["stopped"] == ["speaker", "tv"] and record["cleared"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stop_with_a_silent_speaker_waits_for_the_tv_and_says_so(halves):
+    """Nothing on the speaker: the stop was about the TV, so a TV out of reach is still told."""
+    _stop(halves, _SPEAKER_IDLE, _tv("unreachable", state=None))
+    tv_session.reset_for_tests()
+    out = await StopMusic()(deps=None)
+    assert out["ok"] is False and "remote" in out["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_song_paused_with_nothing_of_ours_on_the_tv_is_a_plain_yes(halves):
+    """Pause has the same two halves and the same rule."""
+    halves("pause_by_user", {"ok": True, "status": "paused", "title": "A Song"}, "pause_tv_playback",
+           _tv("unreachable", state=None))
+    tv_session.reset_for_tests()
+    out = await PausePlayback()(deps=None)
+    assert out == {"ok": True, "status": "paused", "paused": ["speaker"], "speaker_title": "A Song"}
+
+
+@pytest.mark.asyncio
 async def test_a_failed_speaker_stop_is_reported_beside_a_tv_that_stopped(halves):
     """The speaker did not acknowledge: the model may retry once, and the TV stop still counts."""
     _stop(halves, {"ok": False, "status": "stop_failed", "error": "x"}, _tv("stopped", "Clip"))

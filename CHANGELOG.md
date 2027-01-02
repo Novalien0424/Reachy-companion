@@ -9,6 +9,12 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
+## [1.54.2] — 2027-01-02 · Three faults from a day's log
+
+- A photo no longer fails with "no frame" now and then: the camera is asked again for up to 0.8 s. Two of ten did on 2027-01-02, and one was the photo of a photo-and-upload.
+- 「停」 and 「暫停」 for a song on Reachy's speaker answer at once. Before, away from home, Reachy waited 7 s for a TV nobody had mentioned and then reported a problem.
+- A tool call refused before it runs now says which rule refused it in the log. Nothing Reachy is told or says changes.
+
 ## [1.54.1] — 2027-01-02 · YouTube on the Samsung TV, after the first real casts
 
 - With YouTube open on the TV, a video Reachy finds now starts there. 1.54.0 waited for an answer this TV never gives, and named the video in a way the TV did not read, so it played something else.

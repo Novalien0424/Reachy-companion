@@ -161,6 +161,17 @@ def _confirm_key(name: object, args: dict[str, Any]) -> str | None:
     return str(name)
 
 
+def _refused(reason: str, message: str, **more: Any) -> tuple[dict[str, Any], None]:
+    """Refuse a tool call before it runs, and name the gate in the journal.
+
+    On 2027-01-02 three calls read `result=error` after 0 to 1 ms and nothing
+    said which gate it was. The message goes to the backend; the log gets the
+    gate's name only.
+    """
+    logger.info("Live tool refused reason=%s", reason)
+    return {**more, "error": message}, None
+
+
 def _outcome(authorized: bool, result: dict[str, Any]) -> str:
     """Distinguish admission, local results and pending work without logging content."""
     if not authorized:
@@ -653,11 +664,11 @@ class LiveDelegation:
     async def _invoke(self, active: _Response, item: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         name = item.get("name")
         if active.missing_address:
-            return {"error": "未執行。這次請求沒有聽到名字，請保持安靜，不要自動重試。"}, None
+            return _refused("no_name", "未執行。這次請求沒有聽到名字，請保持安靜，不要自動重試。")
         if not self._can_execute(active):
-            return {"error": "Action is no longer permitted in the current turn."}, None
+            return _refused("turn_over", "Action is no longer permitted in the current turn.")
         if not isinstance(name, str) or name not in self._advertised:
-            return {"error": "Tool is unavailable in this Live session."}, None
+            return _refused("not_offered", "Tool is unavailable in this Live session.")
         if name == "media_task":
             try:
                 control = json.loads(item.get("arguments", ""))
@@ -666,7 +677,7 @@ class LiveDelegation:
             if control == {"action": "cancel"}:
                 self.media.cancel()
             elif control != {"action": "status"}:
-                return {"error": "Invalid media task command."}, None
+                return _refused("arguments", "Invalid media task command.")
             return self.media.status(), None
         if name == "recall":
             try:
@@ -674,7 +685,7 @@ class LiveDelegation:
             except (TypeError, ValueError):
                 lookup = None
             if not Draft202012Validator(_RECALL_SPEC["parameters"]).is_valid(lookup):
-                return {"error": "Tool arguments do not match the permitted schema."}, None
+                return _refused("arguments", "Tool arguments do not match the permitted schema.")
             query = lookup["query"].strip().casefold()
             # No check of the caller's words (D-072): Live hears the question, often
             # before its caption exists, and 「我的狗叫什麼？」 has no memory word in it.
@@ -685,19 +696,19 @@ class LiveDelegation:
                 or _RECALL_INTENT.fullmatch(query)
                 or any(key == "recall" for key, _ in active.started_actions)
             ):
-                return {"error": "Ask about a specific previous topic first."}, None
+                return _refused("recall_topic", "Ask about a specific previous topic first.")
             active.started_actions.add(("recall", query))
             return await asyncio.to_thread(_recall, self._deps, query), None
         tool = get_tools().get(name)
         spec = self._available_spec(tool) if tool is not None else None
         if tool is None or spec is None:
-            return {"error": "Tool is no longer available."}, None
+            return _refused("not_offered", "Tool is no longer available.")
         try:
             args = json.loads(item.get("arguments", ""))
         except (TypeError, ValueError):
-            return {"error": "Tool arguments must be a JSON object."}, None
+            return _refused("arguments", "Tool arguments must be a JSON object.")
         if not isinstance(args, dict) or not Draft202012Validator(spec["parameters"]).is_valid(args):
-            return {"error": "Tool arguments do not match the permitted schema."}, None
+            return _refused("arguments", "Tool arguments do not match the permitted schema.")
         if name == "nas" and args.get("action") in ("list", "play", "skip"):
             logger.info("Live NAS action=%s", args["action"])
         if name == "nas" and args.get("action") == "skip" and self.recovered_skip:
@@ -706,26 +717,25 @@ class LiveDelegation:
         # the robot, so a still adds nothing to what the caller agreed to. The
         # words are asked for only when sharing is off.
         if name in _STILL_TOOLS and not (self._sharing() or self._take_still_permission(active, _STILL_REQUEST)):
-            return {"error": "A fresh explicit caller request is required for a still picture."}, None
+            return _refused("no_picture_request", "A fresh explicit caller request is required for a still picture.")
         if name == "youtube" and _SPEAKER_REQUEST.search(self._heard(active)):
             logger.info("Live youtube: the caller named the robot's speaker; sent to music")
-            return {
-                "ok": False,
-                "error": "未執行。對方要的是你自己的喇叭，不是電視：改用 music，action=play，query 照原樣帶。",
-            }, None
+            return _refused(
+                "speaker_not_tv", "未執行。對方要的是你自己的喇叭，不是電視：改用 music，action=play，query 照原樣帶。", ok=False
+            )
         if name == "face" and args.get("action") == "remember":
             if _FACE_ENROLL_REQUEST.search(active.request or ""):
                 self._face_enroll_until = time.monotonic() + _FACE_ENROLL_WINDOW_S
             if time.monotonic() >= self._face_enroll_until:
-                return {
-                    "error": "未執行。要對方親口說要你記住他（例如「記住我的臉」）才能登錄，請他再說一次。"
-                }, None
+                return _refused(
+                    "no_face_request", "未執行。要對方親口說要你記住他（例如「記住我的臉」）才能登錄，請他再說一次。"
+                )
         confirm_key = _confirm_key(name, args)
         if confirm_key is not None and args.get("confirm"):
             # The read-back and the yes are two caller turns. An approval that
             # arrives in the delegation that asked for it is the model's own.
             if self._armed.get(confirm_key) in (None, active.delegation_id):
-                return {"error": "未執行。先把確認內容念給對方聽，等對方在下一句親口答應後才能確認。"}, None
+                return _refused("not_confirmed", "未執行。先把確認內容念給對方聽，等對方在下一句親口答應後才能確認。")
         elif (
             name == "wifi"
             and args.get("action") == "scan"
@@ -733,7 +743,7 @@ class LiveDelegation:
                 active, _WIFI_SCAN_REQUEST, _STILL_REQUEST, follow_up=time.monotonic() < self._wifi_retry_until
             )
         ):
-            return {"error": "A fresh explicit caller request about a Wi-Fi network is required to scan one."}, None
+            return _refused("no_wifi_request", "A fresh explicit caller request about a Wi-Fi network is required to scan one.")
         if name == "pollen_robotics_reachy_mini_time_tool__get_time":
             return _clock_result(args), None
         fingerprint = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
@@ -750,7 +760,7 @@ class LiveDelegation:
                 self._uncertain_actions.discard(fingerprint)
                 del self._doubt_told[fingerprint]
         if tracked and fingerprint in self._uncertain_actions:
-            return {"error": "Prior execution may have happened; verify its outcome before retrying."}, None
+            return _refused("in_doubt", "Prior execution may have happened; verify its outcome before retrying.")
         # A repeated request cannot dispatch twice in a continuation.
         # A new request gets a fresh delegation.
         launch = media_request(name, args.get("action"))

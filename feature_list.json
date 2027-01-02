@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "CAM-1542-STILL-RETRY",
+      "behavior": "A still picture (camera, look_around, the Drive photo) is taken even when one pull from the camera comes back empty: the pull is repeated for up to 0.8 s.",
+      "verification": "On the robot in a visit: ask 「你看到什麼？」 ten times over a few minutes, and once 「拍一張照片上傳到雲端」 with the yes. Every one answers from a picture; the journal has no `No frame available`.",
+      "state": "dev-verified",
+      "evidence": "Robot, 2027-01-02, app stopped, a second reader pulling frames at 15 a second as the app does: one pull empty 34 of 60; the 1.54.2 loop returned a frame 60 of 60, at most 4 tries, slowest 222 ms. Offline: tests/tools/test_camera.py.",
+      "next_action": "install 1.54.2; then the spoken check above"
+    },
+    {
+      "id": "MUSIC-1542-STOP-AT-ONCE",
+      "behavior": "「停」 or 「暫停」 for a song on Reachy's speaker answers at once and as done when no video of Reachy's is on the TV; a TV that answers within 2 s is still stopped and named, and with nothing on the speaker the TV is waited for and a TV out of reach is told.",
+      "verification": "Away from home, the TV off: 「放一首歌」, then 「停」. The song stops and Reachy confirms within about 2 s, with no word about the TV or the remote. Journal: `Live playback stop confirmed=True` or `music result=ok`.",
+      "state": "implemented-unverified",
+      "evidence": "Offline: five cases in tests/test_stop_playback.py (D-075). The fault itself is in the journal of 2027-01-02: 7 s and `confirmed=False`.",
+      "next_action": "install 1.54.2; then the spoken check above"
+    },
+    {
+      "id": "LIVE-1542-REFUSAL-REASON",
+      "behavior": "A tool call refused before it runs leaves `Live tool refused reason=<gate>` in the journal, with the gate's name and no content.",
+      "verification": "After a day of visits: every `result=error` with `elapsed_ms` under 5 that no tool logged has this line before it.",
+      "state": "implemented-unverified",
+      "evidence": "Offline: tests/test_live_delegation.py (the privacy test counts the line and its gate).",
+      "next_action": "install 1.54.2; read the next day's journal"
+    },
+    {
       "id": "TV-1540-DIAL-YOUTUBE",
       "behavior": "Away from home, with a DIAL smart TV on Reachy's network and no Chromecast, 「在 YouTube 找…放到電視」 starts that video in the TV's own YouTube app; 「暫停」「繼續」「停」 act on it. A family video or a picture is refused with the reason, and no picture is paid for.",
       "verification": "At the second house with the Samsung on and YouTube open: ask Reachy for a YouTube video on the TV. The video starts within about 10 s and Reachy names it. Say 暫停, 繼續, then 停. With YouTube closed: the TV asks whether to allow the connection; choose Allow and the video starts, or leave it and Reachy says what to press. The log shows `dial tv: sent the video to the running app` or `… the app launch started the video`, and no TV name or address.",

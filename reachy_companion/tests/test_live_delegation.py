@@ -670,6 +670,9 @@ async def test_diagnostics_keep_model_input_and_tool_output_private(monkeypatch,
     assert "admission=accepted" in caplog.text
     assert "name=head result=error" in caplog.text
     assert "name=unavailable result=error" in caplog.text
+    # A call refused before it runs names its gate, and nothing else (2027-01-02).
+    assert caplog.text.count("Live tool refused reason=") == 1
+    assert "Live tool refused reason=not_offered" in caplog.text
     assert "Live tool continuation sent" in caplog.text
     assert "private-" not in caplog.text
     await fixture.bridge.shutdown()

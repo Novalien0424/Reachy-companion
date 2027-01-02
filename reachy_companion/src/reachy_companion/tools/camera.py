@@ -1,3 +1,4 @@
+import time
 import base64
 import asyncio
 import logging
@@ -11,11 +12,25 @@ from reachy_companion.tools.core_tools import Tool, ToolDependencies
 logger = logging.getLogger(__name__)
 
 _STILL_LOCK = threading.Lock()
+# The SDK waits 20 ms for a frame and the camera sends one every 33 ms or more, so
+# one pull can come back empty: on 2027-01-02 two of ten stills failed that way,
+# each after 23 ms, and one was the photo of a photo-and-upload.
+_STILL_WAIT_S = 0.8
+_STILL_GAP_S = 0.03
 
 
 def _grab_still(media: Any) -> bytes | None:
+    deadline = time.monotonic() + _STILL_WAIT_S
     with _STILL_LOCK:
-        jpeg: bytes | None = media.get_frame_jpeg()
+        tries = 0
+        while True:
+            tries += 1
+            jpeg: bytes | None = media.get_frame_jpeg()
+            if jpeg is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(_STILL_GAP_S)
+    if tries > 1:
+        logger.info("camera: %s after %d tries", "a frame" if jpeg is not None else "no frame", tries)
     return jpeg
 
 
