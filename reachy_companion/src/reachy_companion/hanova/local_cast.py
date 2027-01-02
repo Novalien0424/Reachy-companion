@@ -46,6 +46,11 @@ _YOUTUBE_ONLY = (
     "The TV here is not a Chromecast, so only YouTube videos can be sent to it. Nothing was sent. Tell the person "
     "that family videos and pictures need a Chromecast or Google TV."
 )
+_ALLOW_ON_TV = (
+    "The TV did not open its YouTube app. The first time, it asks on its own screen whether to allow the "
+    "connection: tell the person to choose Allow with the TV remote, or to open YouTube on the TV, and then "
+    "to ask again. Nothing is playing yet."
+)
 
 
 class TvLink(Protocol):
@@ -351,7 +356,10 @@ def _state(cast: Any) -> Dict[str, Any]:
 def _start(tv: TvLink, fields: Dict[str, Any]) -> None:
     if not fields.get("youtube_id") and not tv.takes_urls:
         raise LocalCastError(_YOUTUBE_ONLY)
-    tv.play(fields)
+    try:
+        tv.play(fields)
+    except dial_tv.AppNotOpened:
+        raise LocalCastError(_ALLOW_ON_TV) from None
 
 
 async def run_script(fields: Dict[str, Any], timeout_s: float) -> Dict[str, Any]:

@@ -1,4 +1,4 @@
-# Session handoff — 2027-01-02 (1.54.0: asked facts kept, YouTube on the Samsung; 1.53.0 installed)
+# Session handoff — 2027-01-02 (1.54.0 installed; 1.54.1 built for the Samsung, not installed)
 
 1.53.0 went onto the robot on the owner's word and passed the scripted caller
 there (first section of `docs/live-tests.md`, D-072). The owner then asked for
@@ -17,23 +17,30 @@ Robot facts worth knowing: the instance directory is
 the app's verdict is away with away mode on; `reachy_companion` is the startup
 app, so check `current-app-status` before every install or trial.
 
-1.54.0 is on `main`, built, SHA-256
-`e671db595e080ea324e8cb9da6d80a990f890bbb8aaf058929775e7e05a1070e`, and not installed:
-the wheel copy waits for the owner's word. `release-1540/` on the robot holds
-the 1.53.0 wheel and an instance backup. After the copy: hash, dry run,
-`current-app-status` is `null`, the two pip steps, version, entry point,
-`pip check`. Then a memory trial with `facts` (a save with 下禮拜三 must come
-back dated and `asked`), and, with the TV free, one start through
-`PlayVideo` with the instance `.env` loaded.
+1.54.0 is installed (2027-01-02) and D-073 is shown on it. Its Samsung start
+does not work; D-074 says why. 1.54.1 fixes it: on `main`, built, SHA-256
+`40d58aa1d3105828d66e79abb152567097182572736a850b707d137a2662be1d`, not installed.
+`release-1541/` on the robot holds the 1.54.0 wheel and an instance backup; the
+copy of the 1.54.1 wheel waits for the owner's word. After the copy: hash, dry
+run, `current-app-status` is `null`, the two pip steps, version, entry point,
+`pip check`, then one `PlayVideo` run with the instance `.env` loaded
+(`home_state()` first, so that away mode is on).
 
-Not yet done on the real TV: any start. Each check found someone watching
-YouTube on it, and nothing was sent. The first cast should be watched: the log
-line `dial tv: the app launch started the video` or `… sent it to the running
-app` says which step started it, and D-074 lists what else to look for (the
-state after stop, whether "Reachy connected" notices are a nuisance).
+The Samsung, as learned: an open YouTube app is driven through YouTube's
+remote service and needs no permission. A closed one needs a DIAL launch,
+which the TV puts to the person on its screen for 30 s; nobody has chosen
+Allow yet, so that path is proven only up to the advice. Every failed launch
+shows that question on the TV, so do not repeat it idly. The tests closed the
+TV's YouTube app and left it closed.
+
+The owner also asked for the OpenAI credit left and its expiry. The robot's
+key is a project key: the billing endpoints want a browser session and the
+usage endpoint a scope it lacks. No browser here is signed in to the OpenAI
+platform. It is read at platform.openai.com, Settings, Billing.
 
 For the owner, in the room: 「幫我記住，我下禮拜三要去看牙醫」, 「去睡覺」, wake,
-「我什麼時候要看牙醫？」; and 「在 YouTube 找…放到電視」, 「暫停」, 「繼續」, 「停」.
+「我什麼時候要看牙醫？」; and, once 1.54.1 is on, with YouTube open on the TV,
+「在 YouTube 找…放到電視」, 「暫停」, 「繼續」, 「停」.
 
 # Session handoff — 2027-01-01 (1.53.0 built, not installed: sleep recovery and Live memory; 1.52.1 on the robot)
 

@@ -24,6 +24,7 @@ import time
 import socket
 import logging
 import ipaddress
+import threading
 from typing import Any, Dict, List, Tuple, TypeVar, Callable
 from datetime import datetime, timezone
 from dataclasses import dataclass
@@ -55,7 +56,10 @@ _MAX_BODY = 1_000_000
 # `local_cast._COMMAND_S`.
 _COMMAND_BUDGET_S = 6.0
 _START_BUDGET_S = 30.0
-_APP_START_S = 15.0
+# A 2017 Samsung asks on its screen, for 30 s, whether a device new to it may connect, and answers
+# the launch only after that (401 when nobody allows it). The wait covers the question.
+_APP_START_S = 28.0
+_REFUSED = frozenset({401, 403})
 _LAUNCH_PLAYS_S = 5.0  # how long the DIAL launch gets to play the video by itself
 _POLL_S = 0.5
 
@@ -71,6 +75,10 @@ _REMOTE: Dict[str, Any] = {
 # A session falls out of step after about 30 s (casttube's note), and its events carry the
 # position as of the event, so an older one is opened again before use.
 _SESSION_MAX_AGE_S = 20.0
+# After a session opens, the app reports what it is playing a moment later, not in the reply
+# (seen on a 2017 Samsung: absent 0.1 s after, there by 0.2 s).
+_SETTLE_S = 2.0
+_SETTLE_POLL_S = 0.2
 _STALE = frozenset({400, 401, 404, 410})
 
 _PLAYER_STATES = {"": "idle", "-1": "idle", "0": "idle", "1": "playing", "2": "paused", "3": "buffering"}
@@ -87,6 +95,10 @@ class TvHttpError(RuntimeError):
 
 class AppNotRunning(RuntimeError):
     """The TV's YouTube app is not running, or has not given its screen id."""
+
+
+class AppNotOpened(AppNotRunning):
+    """The TV was asked to open its YouTube app and did not: refused, or not allowed on its screen."""
 
 
 @dataclass(frozen=True)
@@ -136,14 +148,22 @@ def _client() -> httpx.Client:
     return httpx.Client(verify=tls_context(), follow_redirects=False, trust_env=False, timeout=_HTTP_S)
 
 
+def _beside(work: Callable[[], None]) -> None:
+    """Run *work* beside the caller (the tests' seam)."""
+    threading.Thread(target=work, name="dial-launch", daemon=True).start()
+
+
 def _request(
-    client: httpx.Client, method: str, url: str, budget: _Budget, **kwargs: Any
+    client: httpx.Client, method: str, url: str, budget: _Budget, *, patient: bool = False, **kwargs: Any
 ) -> Tuple[httpx.Headers, str]:
-    """Make one bounded request and return its headers and text; raise on any status but 2xx."""
+    """Make one bounded request and return its headers and text; raise on any status but 2xx.
+
+    A *patient* request waits for its answer as long as the budget lasts.
+    """
     left = budget.left()
     if left <= 0:
         raise TimeoutError
-    timeout = httpx.Timeout(min(_HTTP_S, left), connect=min(_CONNECT_S, left))
+    timeout = httpx.Timeout(left if patient else min(_HTTP_S, left), connect=min(_CONNECT_S, left))
     with client.stream(method, url, timeout=timeout, **kwargs) as response:
         if not 200 <= response.status_code < 300:
             raise TvHttpError(response.status_code)
@@ -301,6 +321,7 @@ class Lounge:
         self._first: List[List[Any]] = []
         self._bound_at = -math.inf
         self._sent = 0
+        self._reported = False
 
     def _post(self, params: Dict[str, Any], data: Dict[str, Any], budget: _Budget) -> str:
         headers = {
@@ -324,6 +345,7 @@ class Lounge:
         self._first = _messages(text)
         self._sent = 0
         self._bound_at = time.monotonic()
+        self._reported = False
 
     def read(self, budget: _Budget) -> Playback:
         """Return what the app is showing."""
@@ -332,12 +354,20 @@ class Lounge:
             "VER": 8, "v": 2, **_REMOTE,
         }
         # This call answers from message 6 on; the earlier ones came with the bind.
-        return _playback(self._first + _messages(self._post(params, {}, budget)))
+        while True:
+            messages = self._first + _messages(self._post(params, {}, budget))
+            # A new session has not said what is playing yet: silence is not "nothing is playing".
+            self._reported = self._reported or any(message[0] == "nowPlaying" for message in messages)
+            waited = time.monotonic() - self._bound_at
+            if self._reported or waited >= _SETTLE_S or budget.left() <= _SETTLE_POLL_S:
+                return _playback(messages)
+            time.sleep(_SETTLE_POLL_S)
 
     def send(self, action: str, fields: Dict[str, Any], budget: _Budget) -> None:
         """Send one player command."""
-        prefix = f"req{self._sent}_"
-        form = {"count": 1, f"{prefix}_sc": action, **{f"{prefix}{key}": value for key, value in fields.items()}}
+        # As casttube names them: `req0__sc` for the action, `req0_videoId` for a field.
+        prefix = f"req{self._sent}"
+        form = {"count": 1, f"{prefix}__sc": action, **{f"{prefix}{key}": value for key, value in fields.items()}}
         self._post({**self._ids, "RID": self._sent + 1, "VER": 8, "CVER": 1}, form, budget)
         self._sent += 1
 
@@ -357,6 +387,7 @@ class DialTv:
         self._answers = True
         self._last: Playback | None = None
         self._last_at = ""
+        self._launch_status: int | None = None
 
     def alive(self) -> bool:
         """Return whether the TV answered its last DIAL request; if not, it is looked for again."""
@@ -368,11 +399,29 @@ class DialTv:
 
     # -- the steps of a start, in order --
     def launch(self, video_id: str, budget: _Budget) -> None:
-        """Start the YouTube app on this video, or bring it forward."""
-        _request(
-            self._client, "POST", self._app_url, budget,
-            content=f"v={video_id}".encode("ascii"), headers={"Content-Type": "text/plain; charset=utf-8"},
-        )
+        """Ask the TV to open its YouTube app on this video, without waiting for the answer.
+
+        The answer can take as long as a question on the TV's screen stays up, so
+        the request is left open beside the wait for the app. `_launch_status` is
+        its HTTP status once there is one.
+        """
+        if budget.left() <= 0:
+            raise TimeoutError
+        self._launch_status = None
+
+        def ask() -> None:
+            try:
+                _request(
+                    self._client, "POST", self._app_url, budget, patient=True,
+                    content=f"v={video_id}".encode("ascii"), headers={"Content-Type": "text/plain; charset=utf-8"},
+                )
+                self._launch_status = 201
+            except TvHttpError as exc:
+                self._launch_status = exc.status_code
+            except Exception as exc:  # noqa: BLE001 - the wait for the app decides the outcome
+                logger.info("dial tv: the launch request got no answer: %s", redact.error(exc))
+
+        _beside(ask)
 
     def app(self, budget: _Budget) -> App:
         """Ask the TV about its YouTube app."""
@@ -392,8 +441,11 @@ class DialTv:
             except (httpx.HTTPError, TvHttpError) as exc:
                 # A TV that is busy starting the app can miss a request.
                 logger.info("dial tv: no answer while the app starts: %s", redact.error(exc))
+            if self._launch_status in _REFUSED:
+                logger.info("dial tv: the TV refused the launch (%s)", self._launch_status)
+                raise AppNotOpened("the TV refused to open the YouTube app")
             if min(end - time.monotonic(), budget.left()) <= _POLL_S:
-                raise AppNotRunning("the YouTube app did not start")
+                raise AppNotOpened("the YouTube app did not start")
             time.sleep(_POLL_S)
 
     def launch_played(self, screen_id: str, video_id: str, budget: _Budget) -> bool:
@@ -419,6 +471,15 @@ class DialTv:
         if not _YOUTUBE_ID.fullmatch(video_id):
             raise ValueError("not a YouTube id")
         budget = _Budget(_START_BUDGET_S)
+        try:
+            app = self.app(budget)
+        except (httpx.HTTPError, TvHttpError):
+            app = App(False, "")
+        if app.running and app.screen_id:
+            # An open app is sent the video: this TV leaves a launch request unanswered then.
+            self.set_playlist(video_id, budget)
+            logger.info("dial tv: sent the video to the running app")
+            return
         self.launch(video_id, budget)
         app = self.wait_until_running(budget)
         if self.launch_played(app.screen_id, video_id, budget):

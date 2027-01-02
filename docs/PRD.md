@@ -131,7 +131,9 @@ and interruption history.
   - YouTube;
   - a picture Reachy draws with AI.
   - away from home with no Chromecast, a smart TV that answers DIAL (a
-    Samsung, for one) takes YouTube videos, with pause, resume and stop. It
+    Samsung, for one) takes YouTube videos, with pause, resume and stop. When
+    YouTube is closed on it, such a TV may first ask on its screen to allow
+    the connection, and Reachy then says what to press. It
     cannot show family videos or pictures (D-074).
 - **Google Drive:** list recent files, move one to the trash, upload a camera
   photo.

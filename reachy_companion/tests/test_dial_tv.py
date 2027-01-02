@@ -4,6 +4,7 @@ No network: the SSDP search (`_search`) and the HTTP client (`_client`) are
 replaced, the client by one whose transport is a fake TV and a fake lounge.
 """
 
+import re
 import json
 import socket
 import logging
@@ -36,6 +37,9 @@ class FakeTv:
         self.polls_to_start = 2
         self.now = {}
         self.events = []  # further messages after nowPlaying
+        self.silent = 0  # state replies that come before the app has said what it plays
+        self.launch_hangs = False
+        self.launch_status = 201
         self.refuse = []  # statuses for the next calls made inside a session
         self.apps_url = f"http://{HOST}:8080/ws/apps/"
         self.down = False
@@ -67,6 +71,9 @@ class FakeTv:
             self.calls.append(f"{action}:{status}")
             return httpx.Response(status)
         self.calls.append(action)
+        if action == "state" and self.silent > 0:
+            self.silent -= 1
+            return httpx.Response(200, text=_chunk([6, ["noop"]]))
         if action == "state":
             return httpx.Response(200, text=_chunk([6, ["nowPlaying", self.now]]) + _chunk([7, ["noop"]], *self.events))
         self.forms.append((params["RID"], form))
@@ -83,11 +90,15 @@ class FakeTv:
         if request.method == "POST":
             assert request.headers["Content-Type"] == "text/plain; charset=utf-8"
             self.calls.append("launch")
+            if self.launch_hangs:
+                raise httpx.ReadTimeout("SENTINEL")
+            if self.launch_status != 201:
+                return httpx.Response(self.launch_status)
             if self.launch_plays:
                 self.now = {"videoId": request.content.decode().removeprefix("v="), "state": "1", "currentTime": "0.5"}
             return httpx.Response(201)
         self.calls.append("app")
-        if not self.running and "launch" in self.calls:
+        if not self.running and "launch" in self.calls and self.launch_status == 201:
             self.polls_to_start -= 1
             self.running = self.polls_to_start <= 0
         extra = f"<additionalData><screenId>{self.screen}</screenId></additionalData>" if self.running else ""
@@ -96,10 +107,10 @@ class FakeTv:
 
     def _obey(self, action, form):
         if action == "setPlaylist":
-            video_id = next(value for key, value in form.items() if key.endswith("__videoId"))
+            video_id = next(value for key, value in form.items() if re.fullmatch(r"req\d+_videoId", key))
             self.now = {"videoId": video_id, "state": "1", "currentTime": "0"}
         elif action == "seekTo":
-            self.now["currentTime"] = next(value for key, value in form.items() if key.endswith("__newTime"))
+            self.now["currentTime"] = next(value for key, value in form.items() if re.fullmatch(r"req\d+_newTime", key))
         elif action == "stopVideo":
             self.now = {}
         elif action in ("pause", "play"):
@@ -120,6 +131,8 @@ def tv(monkeypatch):
     monkeypatch.setattr(dial_tv, "_POLL_S", 0.01)
     monkeypatch.setattr(dial_tv, "_APP_START_S", 0.1)
     monkeypatch.setattr(dial_tv, "_LAUNCH_PLAYS_S", 0.05)
+    monkeypatch.setattr(dial_tv, "_SETTLE_POLL_S", 0.01)
+    monkeypatch.setattr(dial_tv, "_beside", lambda work: work())
     return fake
 
 
@@ -208,32 +221,65 @@ def test_a_start_from_a_stopped_app(tv):
     tv.running = False
     _link().play({"youtube_id": VIDEO})
     assert tv.names() == ["launch", "token", "bind", "state"]
-    assert tv.calls[:3] == ["launch", "app", "app"], "asked until the app runs"
+    assert tv.calls[:4] == ["app", "launch", "app", "app"], "asked until the app runs"
 
 
 def test_a_start_in_a_running_app(tv):
-    """The launch is sent there too: it brings the app forward."""
+    """An open app is sent the video and no launch: a 2017 Samsung leaves that launch unanswered."""
     tv.now = {"videoId": OTHER, "state": "1"}
     _link().play({"youtube_id": VIDEO})
-    assert tv.names() == ["launch", "token", "bind", "state"]
+    assert tv.names() == ["token", "bind", "setPlaylist"]
+    assert tv.now["videoId"] == VIDEO
+
+
+def test_an_unanswered_launch_is_not_a_failure(tv):
+    """The TV may be starting the app all the same, so the wait for it goes on."""
+    tv.running, tv.launch_hangs, tv.launch_plays = False, True, False
+    _link().play({"youtube_id": VIDEO})
+    assert tv.names()[:3] == ["launch", "token", "bind"]
+    assert tv.names()[-1] == "setPlaylist" and tv.now["videoId"] == VIDEO
 
 
 @pytest.mark.parametrize("before", [{}, {"videoId": OTHER, "state": "1"}, {"videoId": VIDEO, "state": "-1"}])
 def test_a_launch_that_does_not_play_is_followed_by_set_playlist(tv, before):
     """An idle app, another video, or this one not started."""
-    tv.launch_plays, tv.now = False, before
+    tv.running, tv.launch_plays, tv.now = False, False, before
     _link().play({"youtube_id": VIDEO})
+    assert tv.names()[0] == "launch"
     assert tv.names()[-1] == "setPlaylist" and tv.names().count("setPlaylist") == 1
+    # The field names are casttube's: two underscores before the action, one before a field.
     assert tv.forms == [("1", {
-        "count": "1", "req0__sc": "setPlaylist", "req0__videoId": VIDEO, "req0__currentTime": "0",
-        "req0__currentIndex": "-1", "req0__audioOnly": "false", "req0__listId": "",
+        "count": "1", "req0__sc": "setPlaylist", "req0_videoId": VIDEO, "req0_currentTime": "0",
+        "req0_currentIndex": "-1", "req0_audioOnly": "false", "req0_listId": "",
     })]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_launch_ends_the_wait_at_once(monkeypatch, tv, status):
+    """Nobody allowed the connection on the TV's screen: that is known as soon as the TV says so."""
+    monkeypatch.setattr(dial_tv, "_APP_START_S", 3600.0)
+    tv.running, tv.launch_status = False, status
+    with pytest.raises(dial_tv.AppNotOpened):
+        _link().play({"youtube_id": VIDEO})
+    assert tv.calls == ["app", "launch", "app"]
+
+
+def test_the_launch_is_asked_beside_the_wait(monkeypatch, tv):
+    """Its answer can take as long as a question on the TV's screen, so the wait does not queue behind it."""
+    asked = []
+    monkeypatch.setattr(dial_tv, "_beside", asked.append)
+    tv.running = False
+    with pytest.raises(dial_tv.AppNotOpened):
+        _link().play({"youtube_id": VIDEO})
+    assert len(asked) == 1 and "launch" not in tv.calls
+    asked[0]()
+    assert tv.calls[-1] == "launch"
 
 
 def test_an_app_that_never_starts_ends_the_wait(tv):
     """The wait is bounded and the lounge is not touched."""
     tv.running, tv.polls_to_start = False, 10_000
-    with pytest.raises(dial_tv.AppNotRunning):
+    with pytest.raises(dial_tv.AppNotOpened):
         _link().play({"youtube_id": VIDEO})
     assert tv.names() == ["launch"]
 
@@ -254,7 +300,7 @@ def test_an_invalid_id_is_not_sent(tv, video_id):
         ("media_play", {}, {"req0__sc": "play"}),
         ("media_stop", {}, {"req0__sc": "stopVideo"}),
         ("turn_off", {}, {"req0__sc": "stopVideo"}),
-        ("media_seek", {"seek_position": 61.5}, {"req0__sc": "seekTo", "req0__newTime": "61.5"}),
+        ("media_seek", {"seek_position": 61.5}, {"req0__sc": "seekTo", "req0_newTime": "61.5"}),
     ],
 )
 def test_each_service_is_one_player_command(tv, service, data, form):
@@ -354,6 +400,18 @@ def test_an_old_session_is_bound_again_before_use(monkeypatch, tv):
     monkeypatch.setattr(dial_tv, "_SESSION_MAX_AGE_S", 0.0)
     link.state()
     assert tv.names() == ["token", "bind", "state", "bind", "state"]
+
+
+def test_a_new_session_is_given_time_to_say_what_plays(monkeypatch, tv):
+    """Right after a session opens the app has not reported yet; that silence is not idle."""
+    tv.now = {"videoId": VIDEO, "state": "1", "currentTime": "9"}
+    tv.silent = 2
+    assert _link().state()["state"] == "playing"
+    assert tv.names() == ["token", "bind", "state", "state", "state"]
+    tv.calls.clear()
+    tv.silent = 10_000
+    monkeypatch.setattr(dial_tv, "_SETTLE_S", 0.05)
+    assert _link().state()["state"] == "idle", "an app that never reports is idle after the wait"
 
 
 def test_idle_stopped_and_switched_off(tv):

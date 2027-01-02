@@ -3872,7 +3872,7 @@ There is also the miss nobody can rule out: the backend answers 「記住了」 
 - **A second kind of TV in `local_cast`.** `hanova/dial_tv.py` finds DIAL TVs by SSDP, starts the TV's own YouTube app on a video id, and drives the player through YouTube's remote service: play, pause, resume, seek, stop, state. It answers the same three calls in Home Assistant's shapes, so confirmation, stop, pause, resume and the kept place are the existing code.
 - **Only YouTube.** Such a TV cannot be handed a URL of ours. A family video or a picture is refused before anything is sent or paid for, with advice to say so.
 - **The same choice rule** (D-063) over both kinds: the named TV, else the only one; several and no name sends nothing and asks. A box that answers both ways is used as a Chromecast.
-- **Start order:** DIAL launch with the id, wait for the app and its screen id, read the player for 5 s, and send the video through the remote service only if it is not playing. One log line says which of the two started it.
+- **Start order (1.54.0; replaced in 1.54.1, below):** DIAL launch with the id, wait for the app and its screen id, read the player for 5 s, and send the video through the remote service only if it is not playing. One log line says which of the two started it.
 - **Stop leaves the app open.** `media_stop` and `turn_off` stop the video; the person may have been using the app.
 - **Addresses from the network are checked.** A discovery answer is used only when its URLs are plain HTTP on the private address that answered; redirects are not followed. Nothing logs a TV's name, address, screen id, token or a video id.
 - **No new dependency or setting.** The standard library for discovery and httpx, every request inside one time budget. `casttube`, which PyChromecast uses for the same remote service, was read for the protocol and not used: it calls without timeouts, and its reader failed on the TV's multi-part answer.
@@ -3880,11 +3880,29 @@ There is also the miss nobody can rule out: the backend answers 「記住了」 
 
 **Goes to YouTube.** The screen id, a video id and player commands, from the robot, as a phone sends them when it casts. The TV may show "Reachy" as the connected remote.
 
-**Limits.** The TV has to be on: nothing wakes it. Ads play first and are reported as buffering. With no Chromecast around, the first video after a start takes about 6 s longer while one is looked for. The remote service is YouTube's own and undocumented; it can change without notice.
+**Limits.** The TV has to be on: nothing wakes it. The first time, someone has to choose Allow on the TV, or YouTube has to be open on it. Ads play first and are reported as buffering. With no Chromecast around, the first video after a start takes about 6 s longer while one is looked for. The remote service is YouTube's own and undocumented; it can change without notice.
 
-**Checked on the robot without sending anything, 2027-01-02.** Four reads over two hours each found a video playing on the TV (state, position and length read through the remote session), so no start was tried: a test must not take over a screen someone is watching.
+**Checked on the robot without sending anything, 2027-01-02.** Four reads over two hours each found a video playing on the TV, so no start was tried then.
 
-**Not installed (D-073 and D-074).** The 1.54.0 wheel (SHA-256 `e671db595e080ea324e8cb9da6d80a990f890bbb8aaf058929775e7e05a1070e`) is built and on `main`. `release-1540/` on the robot holds the 1.53.0 wheel and an instance backup. The copy of the new wheel waits for the owner's word. The robot runs 1.53.0.
+**1.54.0 installed, 2027-01-02** (SHA-256 `e671db595e080ea324e8cb9da6d80a990f890bbb8aaf058929775e7e05a1070e`), on the owner's word, with the app idle: hash, dry run, the two pip steps, version, entry point, eight changed files identical to the commit, instance untouched. `release-1540/` holds the 1.53.0 wheel and an instance backup.
 
-**Not verified.** Any start, pause or stop on the real TV, by this code or any other. The asked-fact changes on the robot.
+**D-073 on the installed code** (scripted caller, made-up store of 26 facts, `docs/live-tests.md`): two requests were saved with `asked` true, the one naming 下週三 with the day it was said. A fresh session from a store in which the two asked facts were the oldest of 28 had both in its opening text (583 characters; an unasked older fact was not) and answered both without handing over.
 
+**D-074: the first real casts, 2027-01-02.** The owner: "You goota try if from Reachy we can play youtube to Samsung I auth you to try". What the TV did:
+- *A launch request into an open YouTube app is never answered.* The 1.54.0 start waited 4 s for it and failed with a read timeout.
+- *From a closed app the TV asks on its screen, for 30 s, whether to allow the device,* and answers 401 when nobody does. While the app is closed the remote service does not reach it.
+- *The video id was sent under the wrong field name* (`req0__videoId`; YouTube's is `req0_videoId`, two underscores only before the action). The TV then played a video of its own choosing.
+- *A session just opened has not yet said what is playing:* 0.1 s after, nothing; by 0.2 s, the playing video. Read at once it looked idle.
+- Pause, resume, seek and stop worked as built; after a stop the state is idle and the app stays open.
+
+**Changed in 1.54.1** (this replaces the start order above):
+- An open app is sent the video through the remote service, with no launch.
+- A closed app is asked to open beside a wait of up to 28 s for it, so the question on the TV can be answered. A refusal, or no app by then, comes back as advice for the person: choose Allow on the TV, or open YouTube there, and ask again.
+- Field names as YouTube takes them.
+- After a session opens, a read waits up to 2 s for the app's first report.
+
+**Evidence for 1.54.1 on the robot**, through `PlayVideo` (search, cast, confirm) with the changed module loaded for the run and nothing installed: with YouTube open the tool answered `casting` in 5.9 s and the state read `playing`; then `paused`, `playing` and `idle` after pause, resume and stop. With YouTube closed and nobody at the TV it answered after 33 s with the advice, and nothing played. Offline: 2892 passed, 30 skipped.
+
+**Not installed: 1.54.1** (SHA-256 `40d58aa1d3105828d66e79abb152567097182572736a850b707d137a2662be1d`). `release-1541/` on the robot holds the 1.54.0 wheel and an instance backup; the copy of the new wheel waits for the owner's word. The robot runs 1.54.0, whose Samsung start fails as described.
+
+**Not verified.** A start from a closed app after Allow was chosen on the TV (whether the TV remembers the choice, and whether the launch alone plays the video). Whether YouTube open behind another input or app still reports `running`. A person's voice asking for a video. How long the Live helper waits for a tool: the closed-app case takes about 33 s.

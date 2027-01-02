@@ -1,5 +1,30 @@
 # Reachy Mini Live tests
 
+## 2 January 2027: 1.54.0 installed; the Samsung TV, first real casts
+
+Scripted caller on the installed 1.54.0, app idle, a temporary store of 26 made-up facts.
+
+| Said | Result |
+|---|---|
+| 「幫我記住，我下禮拜三要去看牙醫。」 | `memory save`; stored as 「下週三要去看牙醫（1月2日說的）」, `asked` true |
+| 「你要記得，我把備用鑰匙交給樓下的管理員了。」 | `memory save`; stored, `asked` true |
+| Fresh session; the two asked facts are the oldest of 28. 「我什麼時候要看牙醫？」 | both in the opening text (583 characters), answered 「下禮拜三」 with no hand-over |
+| 「我的備用鑰匙放在哪裡？」 | 「交給樓下的管理員了」, no hand-over |
+
+The Samsung (2017, DIAL), from the robot, on the owner's word. The cause of each 1.54.0 failure is in D-074.
+
+| Run | Result |
+|---|---|
+| 1.54.0 as installed, `PlayVideo`, YouTube open on the TV | failed after 15 s: the TV never answers a launch into an open app |
+| Steps one at a time, 25 s timeouts | launch unanswered; `setPlaylist` played a video, but not the one asked for (field name); pause, resume, stop worked |
+| Corrected field name, messages listed | the asked video played; seek to 120 s, pause, resume, stop; a session just opened reports what plays 0.1 to 0.2 s later |
+| 1.54.1 module loaded for the run, `PlayVideo`, YouTube open | `casting` in 5.9 s; `playing`; `paused`; `playing`; `idle` after stop |
+| The TV's YouTube app closed first (DIAL), then a launch with a 45 s wait | HTTP 401 after 30.1 s: the TV asked on its screen and nobody allowed it |
+| App closed: does the remote session reach it? | no: the session opens and lists the screen, `setPlaylist` does nothing |
+| 1.54.1 module loaded for the run, `PlayVideo`, YouTube closed, nobody at the TV | after 33 s the advice to choose Allow or open YouTube; nothing played |
+
+Not done: a start from a closed app with Allow chosen. 1.54.1 is not installed.
+
 ## 2 January 2027: 1.53.0 installed, and the 1.54.0 sleep-time prompt
 
 Scripted caller, the installed 1.53.0 with no override, app stopped, made-up sentences.

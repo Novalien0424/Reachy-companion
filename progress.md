@@ -5,6 +5,17 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
+**1.54.1 built; 1.54.0 installed, 2027-01-02.** 1.54.0 went onto the robot
+on the owner's word. Asked facts are saved dated and marked, and a fresh
+session answers from them (D-073, shown on the installed code). The owner then
+allowed real casts to the Samsung: 1.54.0 could not start a video there, for
+three reasons found step by step on the TV (D-074). 1.54.1 fixes them; with
+its module loaded for a run on the robot, `PlayVideo` started the searched
+video in 5.9 s with YouTube open, and pause, resume and stop followed. With
+YouTube closed the TV asks on its screen to allow the connection; unanswered,
+Reachy gets advice to pass on. 1.54.1 is not installed: its copy to the robot
+waits for the owner's word.
+
 **1.54.0 built; 1.53.0 installed and shown working, 2027-01-02.** The owner
 said to deploy 1.53.0. Installed with the app stopped; on the robot the
 scripted caller answered from the start-of-visit brief, found an older fact

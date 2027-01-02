@@ -3,18 +3,18 @@
     {
       "id": "TV-1540-DIAL-YOUTUBE",
       "behavior": "Away from home, with a DIAL smart TV on Reachy's network and no Chromecast, 「在 YouTube 找…放到電視」 starts that video in the TV's own YouTube app; 「暫停」「繼續」「停」 act on it. A family video or a picture is refused with the reason, and no picture is paid for.",
-      "verification": "At the second house with the Samsung on: ask Reachy for a YouTube video on the TV. The video starts within about 25 s and Reachy names it. Say 暫停, 繼續, then 停. The log shows `dial tv: the app launch started the video` or `… sent it to the running app`, and no TV name or address.",
+      "verification": "At the second house with the Samsung on and YouTube open: ask Reachy for a YouTube video on the TV. The video starts within about 10 s and Reachy names it. Say 暫停, 繼續, then 停. With YouTube closed: the TV asks whether to allow the connection; choose Allow and the video starts, or leave it and Reachy says what to press. The log shows `dial tv: sent the video to the running app` or `… the app launch started the video`, and no TV name or address.",
       "state": "implemented-unverified",
-      "evidence": "Robot, 2027-01-02, read-only: the TV answers DIAL, reports its YouTube app and a screen id, and the remote session reads the player (state, position, duration) while someone watched. Nothing was sent to it. Offline: tests/test_dial_tv.py, tests/test_away_mode.py; full suite 2885 passed, 30 skipped.",
-      "next_action": "install 1.54.0; first real cast when the TV is free"
+      "evidence": "Robot, 2027-01-02, real TV, on the owner's word. 1.54.0 as installed failed to start a video (D-074 lists the three causes). With the 1.54.1 module loaded for the run, through PlayVideo: YouTube open, `casting` in 5.9 s, then playing, paused, playing, idle after pause, resume, stop; YouTube closed and nobody at the TV, the advice after 33 s and nothing played. Offline: tests/test_dial_tv.py, tests/test_away_mode.py; full suite 2892 passed, 30 skipped.",
+      "next_action": "install 1.54.1; then a start from a closed app with Allow chosen on the TV, and a spoken request"
     },
     {
       "id": "LIVE-1540-ASKED-MEMORY",
       "behavior": "A fact Reachy is asked to remember is kept: it is marked, leaves a full store last, cannot be removed by the sleep-time pass, leads the start-of-visit brief, carries the day it was said when it speaks of a relative day, is also in the shared store when a person was recognized, and is caught at sleep if the helper did not save it.",
       "verification": "On the robot in Solo: say 「幫我記住，我下禮拜三要去看牙醫」 and 「幫我記住，備用鑰匙在玄關的抽屜」, then 「去睡覺」. Wake it and ask 「我什麼時候要看牙醫？」 and 「備用鑰匙在哪裡？」: both answered, the first with a date. In `memory.v1.json` both facts carry `\"asked\": true`.",
-      "state": "implemented-unverified",
-      "evidence": "Offline: tests/test_memory.py (asked facts kept first and last, a person's fact shared and forgotten in both places), tests/test_sleep_summary.py (a missed request caught at sleep, a summary cannot drop an asked fact, low effort). Robot, 2027-01-02, the sleep-time prompt on gpt-6-luna with made-up visits: three missed requests returned, dated, in four runs of four (docs/live-tests.md).",
-      "next_action": "install 1.54.0, then the verification above"
+      "state": "dev-verified",
+      "evidence": "Offline: tests/test_memory.py (asked facts kept first and last, a person's fact shared and forgotten in both places), tests/test_sleep_summary.py (a missed request caught at sleep, a summary cannot drop an asked fact, low effort). Robot, 2027-01-02, the sleep-time prompt on gpt-6-luna with made-up visits: three missed requests returned, dated, in four runs of four (docs/live-tests.md). Installed 1.54.0, robot, 2027-01-02, scripted caller with a made-up store: two requests saved with asked true, the one naming 下週三 dated; a fresh session whose two asked facts were the oldest of 28 had both in its opening text and answered both without a hand-over.",
+      "next_action": "a person's voice: ask, sleep, wake, ask back"
     },
     {
       "id": "LIVE-1530-SLEEP-RECOVERY",

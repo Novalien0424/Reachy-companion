@@ -9,7 +9,13 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
-## [1.54.0] — 2027-01-02 · What Reachy is asked to remember it keeps, and YouTube on a Samsung TV
+## [1.54.1] — 2027-01-02 · YouTube on the Samsung TV, after the first real casts
+
+- With YouTube open on the TV, a video Reachy finds now starts there. 1.54.0 waited for an answer this TV never gives, and named the video in a way the TV did not read, so it played something else.
+- With YouTube closed, the TV asks on its screen whether to allow the connection. Reachy waits for that, and if nobody chooses Allow it says what to press instead of reporting a fault.
+- Right after connecting, a playing video is no longer read as nothing playing.
+
+## [1.54.0] — 2027-01-02 · What Reachy is asked to remember it keeps, and YouTube on a Samsung TV (installed 2027-01-02)
 
 - A fact you ask Reachy to remember is marked as yours. It stays when older facts have to go, only 「把…忘掉」 removes it, and the next visit starts with it.
 - 「下禮拜三要去看牙醫」 is saved with the day it was said.

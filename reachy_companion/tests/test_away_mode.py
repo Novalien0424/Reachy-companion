@@ -357,6 +357,8 @@ def mixed(monkeypatch, away):
     monkeypatch.setattr(dial_tv, "_client", lambda: httpx.Client(transport=httpx.MockTransport(world.fake.handle)))
     monkeypatch.setattr(dial_tv, "_POLL_S", 0.01)
     monkeypatch.setattr(dial_tv, "_LAUNCH_PLAYS_S", 0.05)
+    monkeypatch.setattr(dial_tv, "_APP_START_S", 0.1)
+    monkeypatch.setattr(dial_tv, "_beside", lambda work: work())
     monkeypatch.setattr(ha_client, "_STOP_POLL_S", 0.01)
     monkeypatch.setenv("HANOVA_HA_SCRIPT_YOUTUBE", "y")
     monkeypatch.setattr(
@@ -389,6 +391,17 @@ async def test_a_dial_tv_alone_is_used(mixed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 201])
+async def test_a_tv_that_does_not_open_youtube_says_what_to_press(mixed, tmp_path, status):
+    """Refused, or the question on its screen left unanswered: the person is told what to do at the TV."""
+    mixed.dials = [("[TV] Example 6 Series (65)", HOST)]
+    mixed.fake.running, mixed.fake.launch_status, mixed.fake.polls_to_start = False, status, 10_000
+    reply = await PlayVideo()(_deps(tmp_path), query="a song")
+    assert reply["ok"] is False and "Allow" in reply["error"] and "Nothing is playing" in reply["error"]
+    assert "setPlaylist" not in mixed.fake.calls
+
+
+@pytest.mark.asyncio
 async def test_a_dial_tv_beside_a_chromecast_is_asked_about_and_found_by_name(mixed):
     """The choice rule covers both kinds together."""
     mixed.casts, mixed.dials = [_seen_cast("Bedroom", "198.51.100.9")], [("[TV] Example 6 Series (65)", HOST)]
@@ -398,7 +411,7 @@ async def test_a_dial_tv_beside_a_chromecast_is_asked_about_and_found_by_name(mi
     assert (mixed.opened, mixed.fake.calls) == ([], [])
     local_cast.choose("example 6")
     assert (await local_cast.run_script({"youtube_id": "dQw4w9WgXcQ"}, 5))["ok"]
-    assert mixed.fake.calls[0] == "launch" and mixed.opened == []
+    assert mixed.fake.names()[-1] == "setPlaylist" and mixed.opened == []
 
 
 @pytest.mark.asyncio
