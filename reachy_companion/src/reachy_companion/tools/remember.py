@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from reachy_companion.memory import add_memory_fact
+from reachy_companion.memory import shared_copy, add_memory_fact, date_relative_fact
 from reachy_companion.people import add_person_fact
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
@@ -46,6 +46,7 @@ class Remember(Tool):
             logger.warning("remember: empty fact")
             return {"error": "fact must be a non-empty string"}
 
+        fact = date_relative_fact(fact)
         # A recognized person scopes the fact to them. When the person store
         # refuses it (an empty name after normalization), the fact is still worth
         # keeping, so the global store is the fallback rather than an error.
@@ -53,6 +54,10 @@ class Remember(Tool):
         if person:
             stored_person_fact = add_person_fact(deps.instance_path, person, fact)
             if stored_person_fact is not None:
+                # A visit starts with the shared facts and nobody recognized
+                # yet, so the fact is kept there too, under the person's name:
+                # told to remember, Reachy remembers at the next visit (D-073).
+                add_memory_fact(deps.instance_path, shared_copy(person, stored_person_fact.text), asked=True)
                 logger.info(
                     "Tool call: remember person=%s fact=%s",
                     person[:40],
@@ -64,7 +69,7 @@ class Remember(Tool):
                     "scope": f"person:{person}",
                 }
 
-        stored = add_memory_fact(deps.instance_path, fact)
+        stored = add_memory_fact(deps.instance_path, fact, asked=True)
         if stored is None:
             return {"error": "fact was empty or invalid; nothing was saved"}
 

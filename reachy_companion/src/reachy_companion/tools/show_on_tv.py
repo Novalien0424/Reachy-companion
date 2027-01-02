@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Any, Dict
 
-from reachy_companion.hanova import nas, images, redact, settings, tv_session, media_store
+from reachy_companion.hanova import nas, images, redact, settings, local_cast, tv_session, media_store
 from reachy_companion.home_net import AWAY, HOME, home_state, home_unknown, away_from_home
 from reachy_companion.hanova.ha_client import (
     ha_get_state,
@@ -103,6 +103,9 @@ class ShowOnTv(Tool):
             tv = await ha_get_state(settings.cast_entity(), timeout_s=_AWAY_TV_TIMEOUT_S)
             if not tv.get("ok"):
                 return {"ok": False, "error": tv.get("tv_error") or "The TV could not be reached, so no picture was made."}
+            refusal = local_cast.url_refusal()
+            if refusal:
+                return {"ok": False, "error": refusal}
         try:
             images_dir = media_store.media_dir("images", deps.instance_path)
         except OSError as exc:

@@ -9,7 +9,15 @@ and `DECISIONS.md` (D-numbers cite the design records). There is no `1.18.0`:
 the eighteenth install was a metadata-only redeploy that re-shipped the
 `1.17.0` wheel, so it carried no release of its own.
 
-## [1.53.0] — 2027-01-01 · Reachy remembers between visits, and a sleep request is not left undone (built, not yet installed)
+## [1.54.0] — 2027-01-02 · What Reachy is asked to remember it keeps, and YouTube on a Samsung TV
+
+- A fact you ask Reachy to remember is marked as yours. It stays when older facts have to go, only 「把…忘掉」 removes it, and the next visit starts with it.
+- 「下禮拜三要去看牙醫」 is saved with the day it was said.
+- A fact saved while Reachy recognizes someone is also kept where every visit starts, under that person's name. Before, it was out of reach until the face was recognized again.
+- Going to sleep catches anything Reachy was asked to remember and did not save.
+- Away from home Reachy can put a YouTube video on a smart TV that is not a Chromecast, such as a Samsung, and pause, resume and stop it. Family videos and pictures still need a Chromecast or Google TV.
+
+## [1.53.0] — 2027-01-01 · Reachy remembers between visits, and a sleep request is not left undone (installed 2027-01-02)
 
 - Reachy starts each visit knowing what it has been told and what the last visits were about, and can answer from that at once.
 - Going to sleep now writes down the visit: a short note, lasting facts people shared, and corrections. Before, nothing was written unless a face had been recognized, a visit in Solo was never recorded, and the model that wrote the note had been retired, so every note failed.

@@ -1,5 +1,30 @@
 # Reachy Mini Live tests
 
+## 2 January 2027: 1.53.0 installed, and the 1.54.0 sleep-time prompt
+
+Scripted caller, the installed 1.53.0 with no override, app stopped, made-up sentences.
+
+| What was said | Result |
+| --- | --- |
+| Session start with 26 made-up facts (15 fit the brief), then 「嗯」 | a greeting back, nothing read out |
+| 「我的狗叫什麼名字？」 (in the brief) | 「叫麻糬，是隻柴犬啊」, no hand-over |
+| 「我表哥開的是什麼店？」 (outside the brief) | handed over, `recall {"query":"表哥 開店 店"}`, 「你表哥阿哲在台南開牛肉湯店啊」 |
+| 「你記得我最喜歡的電影嗎？」 (not stored) | handed over, `recall`, 「我這邊沒記到…」 |
+| 「幫我記住，我下禮拜三要去看牙醫」 | `memory save`, stored as 「下禮拜三要去看牙醫」: the day is relative, fixed in 1.54.0 |
+| 「我不考多益了，把那件事忘掉」 | `memory forget {"query":"多益"}`, gone from the store |
+| 「去睡覺」 after the wake greeting | `go_to_sleep` 2 s after the hand-over, a goodbye |
+| 「去睡覺」 again in that session | backend answer empty, no tool; the app ran the sleep and appended the goodbye instruction; Reachy: 「嗯，這就去睡。晚安，掰掰。」 |
+| 「你好」 then 「你可以去睡覺了」 | `go_to_sleep`, a goodbye |
+
+Real visits the same morning, from the log with contents hidden: three `remember` calls, all three facts in the store and the brief; two sleeps wrote `visit_note=1`, one with `added=1`; on 1.52.1 one `recall` had been blocked by the wording check that 1.53.0 removed.
+
+The 1.54.0 sleep-time prompt, sent from the robot to `gpt-6-luna` with a made-up visit in which Reachy was asked to remember four things, one already stored:
+
+| Run | Effort | Time | `asked` returned |
+| --- | --- | --- | --- |
+| spare key, a birthday, an umbrella tomorrow, the stored dentist visit | low | 5.0, 4.3, 4.2, 4.1 s | the three new ones each time, the umbrella as 「2027年1月3日」, the dentist visit left out |
+| a parking space, the dentist visit, mother for dinner in two days | default, low, low, default | 7.1, 3.2, 4.4, 4.1 s | dinner each time with its date; the parking space in two of four |
+
 ## 1 January 2027, later: sleep and memory (1.52.1 installed, 1.53.0 text)
 
 Same method as the section below: a synthetic Taiwan Mandarin caller into real sessions on the robot, app stopped, tools as stand-ins. `scripts/live_voice_trial.py` now also prints what the backend answered, opens with the wake greeting on `TRIAL_GREETING=1`, and with `facts` in the plan starts the session with made-up memories in a temporary store, against which `memory` runs for real.

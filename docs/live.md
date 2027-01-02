@@ -27,9 +27,9 @@ Face identification and 「記住我的臉」 work while video is streaming (D-0
 
 ## Memory
 
-Each Live session starts with a short background message: the shared facts Reachy has been told and the notes of the last two visits, at most 600 characters (`LIVE_MEMORY_BRIEF=false` turns it off). Reachy answers from it directly. For something older it asks the backend, which looks through the shared facts and, while the robot recognizes someone, that person's facts. 「幫我記住…」 saves a fact and 「把…忘掉」 removes one.
+Each Live session starts with a short background message: the shared facts Reachy has been told and the notes of the last two visits, at most 600 characters (`LIVE_MEMORY_BRIEF=false` turns it off). Reachy answers from it directly. For something older it asks the backend, which looks through the shared facts and, while the robot recognizes someone, that person's facts. 「幫我記住…」 saves a fact and 「把…忘掉」 removes one. A fact saved on request is marked as asked for: it comes first in the background message, stays when the store of 60 is full and other facts have to go, and is removed only on request. A fact about 明天 or 下禮拜三 gets the day it was said. If a face was recognized, the fact is the person's and also in the shared facts under their name.
 
-Going to sleep sends what was said to and by Reachy in that visit to the backend's model once. It returns a note of the visit, up to four lasting facts and corrections, and the app stores them on the robot. A visit with only commands, or only TV or room talk, leaves nothing. In Solo every captioned line of the visit is part of what is sent; in Group only named requests are. Record mode is not part of this. If the robot is stopped before the note is written, it is written at the next start.
+Going to sleep sends what was said to and by Reachy in that visit to the backend's model once. It returns a note of the visit, up to four lasting facts, anything Reachy was asked to remember that is not stored yet, and corrections, and the app stores them on the robot. A visit with only commands, or only TV or room talk, leaves nothing. In Solo every captioned line of the visit is part of what is sent; in Group only named requests are. Record mode is not part of this. If the robot is stopped before the note is written, it is written at the next start.
 
 ## Conversation timing
 

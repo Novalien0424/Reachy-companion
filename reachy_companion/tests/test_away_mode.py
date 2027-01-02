@@ -1,7 +1,8 @@
-"""Away mode (D-063): the NAS through Tailscale, and a Chromecast without Home Assistant.
+"""Away mode (D-063): the NAS through Tailscale, and a TV without Home Assistant.
 
 No network, no Cast device: PyChromecast is replaced at `_discover` and `_open`,
-the two functions that touch it. What these pin: which TV may receive a family
+or at `_scan_casts` where both kinds of TV are looked for; a DIAL TV is the fake
+of `test_dial_tv`. What these pin: which TV may receive a family
 video, that every away value follows the verdict, that the Home Assistant code
 paths drive the direct route unchanged, and that another house on the same
 address range is told apart before the token leaves the robot.
@@ -14,10 +15,12 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
+from test_dial_tv import HOST, FakeTv
 
 from reachy_companion import home_net
-from reachy_companion.hanova import nas, settings, ha_client, local_cast, nas_stream
+from reachy_companion.hanova import nas, ytdlp, dial_tv, settings, ha_client, local_cast, nas_stream, tv_session
 from reachy_companion.tools.core_tools import ToolDependencies
+from reachy_companion.tools.play_video import PlayVideo
 from reachy_companion.tools.show_on_tv import ShowOnTv
 from reachy_companion.tools.play_nas_video import PlayNasVideo
 from reachy_companion.tools.nas_video_query import NasVideoQuery
@@ -262,7 +265,7 @@ async def test_no_picture_is_paid_for_without_a_tv(monkeypatch, away, tvs, tmp_p
 
     monkeypatch.setattr("reachy_companion.hanova.images.generate_image", generate)
     result = await ShowOnTv()(_deps(tmp_path), request="a cat")
-    assert result["ok"] is False and "No Chromecast" in result["error"]
+    assert result["ok"] is False and "No TV was found" in result["error"]
 
 
 @pytest.mark.asyncio
@@ -328,3 +331,125 @@ async def test_parallel_requests_share_one_search(away, tvs):
     replies = await asyncio.gather(*(local_cast.get_state(5) for _ in range(4)))
     assert all(reply["ok"] for reply in replies)
     assert tvs.searches == 1
+
+
+def _seen_cast(name, host):
+    """Describe a Chromecast as its discovery does."""
+    return types.SimpleNamespace(
+        friendly_name=name, host=host, port=8009, uuid=name, model_name="m", cast_type="cast", manufacturer="x"
+    )
+
+
+@pytest.fixture
+def mixed(monkeypatch, away):
+    """Put Chromecasts and DIAL TVs on the network; `_discover` itself is real here."""
+    world = types.SimpleNamespace(casts=[], dials=[], opened=[], fake=FakeTv())
+
+    def open_(info):
+        world.opened.append(_cast(info))
+        return world.opened[-1]
+
+    monkeypatch.setattr(local_cast, "_scan_casts", lambda wanted: list(world.casts))
+    monkeypatch.setattr(local_cast, "_open", open_)
+    monkeypatch.setattr(dial_tv, "discover", lambda: [
+        dial_tv.DialDevice(name, host, f"http://{host}:8080/ws/apps/") for name, host in world.dials
+    ])
+    monkeypatch.setattr(dial_tv, "_client", lambda: httpx.Client(transport=httpx.MockTransport(world.fake.handle)))
+    monkeypatch.setattr(dial_tv, "_POLL_S", 0.01)
+    monkeypatch.setattr(dial_tv, "_LAUNCH_PLAYS_S", 0.05)
+    monkeypatch.setattr(ha_client, "_STOP_POLL_S", 0.01)
+    monkeypatch.setenv("HANOVA_HA_SCRIPT_YOUTUBE", "y")
+    monkeypatch.setattr(
+        ytdlp, "search", lambda query, channel: {"ok": True, "id": "dQw4w9WgXcQ", "title": "A song", "error": None}
+    )
+    tv_session.reset_for_tests()
+    yield world
+    tv_session.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_a_box_that_answers_both_ways_is_used_as_a_chromecast(mixed):
+    """A Google TV answers DIAL too; only its Cast side plays family videos."""
+    mixed.casts, mixed.dials = [_seen_cast("Living", HOST)], [("BRAVIA", HOST)]
+    assert (await local_cast.get_state(5))["ok"]
+    assert (local_cast.device_name(), local_cast.url_refusal()) == ("Living", None)
+    local_cast.choose("bravia")
+    assert (await local_cast.get_state(5))["ok"]
+    assert (await local_cast.get_state(5))["ok"]
+    assert (local_cast.device_name(), len(mixed.opened)) == ("Living", 2), "either of its names finds it, once"
+
+
+@pytest.mark.asyncio
+async def test_a_dial_tv_alone_is_used(mixed):
+    """The only TV needs no name."""
+    mixed.dials = [("[TV] Example 6 Series (65)", HOST)]
+    reply = await local_cast.get_state(5)
+    assert (reply["ok"], reply["result"]["state"]) == (True, "idle")
+    assert local_cast.device_name() == "[TV] Example 6 Series (65)"
+
+
+@pytest.mark.asyncio
+async def test_a_dial_tv_beside_a_chromecast_is_asked_about_and_found_by_name(mixed):
+    """The choice rule covers both kinds together."""
+    mixed.casts, mixed.dials = [_seen_cast("Bedroom", "198.51.100.9")], [("[TV] Example 6 Series (65)", HOST)]
+    reply = await local_cast.run_script({"youtube_id": "dQw4w9WgXcQ"}, 5)
+    assert reply["ok"] is False
+    assert "Bedroom" in reply["tv_error"] and "Example 6" in reply["tv_error"]
+    assert (mixed.opened, mixed.fake.calls) == ([], [])
+    local_cast.choose("example 6")
+    assert (await local_cast.run_script({"youtube_id": "dQw4w9WgXcQ"}, 5))["ok"]
+    assert mixed.fake.calls[0] == "launch" and mixed.opened == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_dial_search_leaves_the_chromecast_usable(monkeypatch, mixed):
+    """One way of looking does not depend on the other."""
+    def broken():
+        raise OSError("SENTINEL")
+
+    mixed.casts = [_seen_cast("Bedroom", "198.51.100.9")]
+    monkeypatch.setattr(dial_tv, "discover", broken)
+    assert (await local_cast.get_state(5))["ok"]
+    assert local_cast.device_name() == "Bedroom"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("launch_plays", [True, False])
+async def test_youtube_plays_pauses_resumes_stops_and_returns_on_a_dial_tv(mixed, tmp_path, launch_plays):
+    """The same helpers, from the tool to the kept place."""
+    mixed.dials, mixed.fake.launch_plays = [("Example", HOST)], launch_plays
+    mixed.fake.running = False
+    result = await PlayVideo()(_deps(tmp_path), query="a song")
+    assert result == {"ok": True, "status": "casting", "title": "A song", "video_id": "dQw4w9WgXcQ"}
+    assert tv_session.kind() == "youtube"
+
+    entity = settings.cast_entity()
+    assert (await ha_client.pause_tv_playback(entity))["result"] == "paused"
+    resumed = await ha_client.resume_tv_playback(entity)
+    assert (resumed["result"], resumed["content_id"], resumed["app"]) == ("resumed", "dQw4w9WgXcQ", "YouTube")
+    stopped = await ha_client.stop_tv_playback(entity)
+    assert (stopped["result"], stopped["content_id"]) == ("stopped", "dQw4w9WgXcQ")
+    assert await tv_session.confirm_still_playing() is False
+
+    mark = {"kind": "youtube", "recast": "dQw4w9WgXcQ", "title": "A song", "position_s": 60.0}
+    returned = await ha_client.recast_from_bookmark(entity, mark)
+    assert (returned["result"], returned["from"]) == ("resumed", "where it stopped")
+
+
+@pytest.mark.asyncio
+async def test_a_dial_tv_refuses_family_videos_and_unpaid_pictures(monkeypatch, mixed, tmp_path):
+    """Nothing is sent, no picture is billed, and the person hears why."""
+    mixed.dials = [("Example", HOST)]
+    reply = await local_cast.run_script({"url": "http://x.invalid/c.mp4"}, 5)
+    assert (reply["ok"], reply["error"]) == (False, "no TV was chosen")
+    assert "not a Chromecast" in reply["tv_error"]
+    assert mixed.fake.calls == []
+    result = await PlayNasVideo()(_deps(tmp_path), place="Testville")
+    assert result["ok"] is False and "not a Chromecast" in result["error"]
+
+    async def generate(*args):
+        raise BaseException("must not generate")  # noqa: TRY002
+
+    monkeypatch.setattr("reachy_companion.hanova.images.generate_image", generate)
+    result = await ShowOnTv()(_deps(tmp_path), request="a cat")
+    assert result["ok"] is False and "not a Chromecast" in result["error"]

@@ -1,3 +1,31 @@
+# Session handoff — 2027-01-02 (1.54.0: asked facts kept, YouTube on the Samsung; 1.53.0 installed)
+
+1.53.0 went onto the robot on the owner's word and passed the scripted caller
+there (first section of `docs/live-tests.md`, D-072). The owner then asked for
+two more things, built as 1.54.0:
+
+- **D-073.** What Reachy is asked to remember it keeps: marked `asked`, last
+  out of a full store, not removable by the sleep-time pass, first in the
+  brief, dated when it names a relative day, copied to the shared store when a
+  person was recognized, and caught at sleep when the helper did not save it.
+- **D-074.** YouTube on a DIAL smart TV (the 2017 Samsung at the second
+  house) through `hanova/dial_tv.py`, chosen by `local_cast` beside
+  Chromecasts.
+
+Robot facts worth knowing: the instance directory is
+`~/.config/reachy_companion/`; the robot's clock is UTC; at the second house
+the app's verdict is away with away mode on; `reachy_companion` is the startup
+app, so check `current-app-status` before every install or trial.
+
+Not yet done on the real TV: any start. Each check found someone watching
+YouTube on it, and nothing was sent. The first cast should be watched: the log
+line `dial tv: the app launch started the video` or `… sent it to the running
+app` says which step started it, and D-074 lists what else to look for (the
+state after stop, whether "Reachy connected" notices are a nuisance).
+
+For the owner, in the room: 「幫我記住，我下禮拜三要去看牙醫」, 「去睡覺」, wake,
+「我什麼時候要看牙醫？」; and 「在 YouTube 找…放到電視」, 「暫停」, 「繼續」, 「停」.
+
 # Session handoff — 2027-01-01 (1.53.0 built, not installed: sleep recovery and Live memory; 1.52.1 on the robot)
 
 The owner said sleep requests had failed a couple of times and asked for a

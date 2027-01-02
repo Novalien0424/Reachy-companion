@@ -3830,8 +3830,55 @@ So the speaker path was broken twice over: the request did not reach `play_music
 
 **Evidence.** Offline: 2816 passed, 30 skipped; ruff and mypy clean. On the robot, app stopped, scripted caller, made-up facts in a temporary store, the new text laid over the installed 1.52.1: [the test log](docs/live-tests.md). The session accepted the brief and stayed silent until spoken to; 「我的狗叫什麼名字？」 and 「上次我們聊到哪裡？」 were answered from it with no hand-over; an unknown film was handed over and answered 「我不記得」; a fact was saved in Chinese and another forgotten. The consolidation prompt on `gpt-6-luna`, three made-up visits: 4.3 s, 2.3 s and 1.7 s; the family visit gave a visit note, three facts and the right id to drop, and left the Wi-Fi password out; a visit of commands and one of TV speech gave nothing.
 
-**Not installed.** The 1.53.0 wheel (SHA-256 `a8a5131cc24564e729d4498e9f8f612e8adbca35280eea4ef64c953492be87c9`) is built. Copying it to the robot was refused by the session's permission check and waits for the owner's word. `release-1530/` on the robot holds the 1.52.1 wheel and an instance backup. The robot runs 1.52.1: it has none of this entry.
+**Installed, 2027-01-02.** The owner said "Yes go ahead and deploy on Reachy". The 1.53.0 wheel (SHA-256 `a8a5131cc24564e729d4498e9f8f612e8adbca35280eea4ef64c953492be87c9`) was copied to `release-1530/`, checked there and installed with the app stopped. Version 1.53.0, SDK 1.16.0, the entry point loads, the seven changed files hash the same as the commit, and `pip check` shows only the known mediapipe and protobuf mismatch.
 
-**Not verified.** The sleep recovery, the new recall, the Solo recording, the reconnect lines and the writing of a consolidation into the store have run only in offline tests. A person's voice in the room. Whether a real evening's talk gives notes worth having: the first visits' notes should be read on the robot.
+**On the robot after the install, 2027-01-02** ([the test log](docs/live-tests.md)). Scripted caller, installed code, no override. Memory, 26 made-up facts of which 15 fit the brief: the dog's name answered from the brief with no hand-over; the cousin's shop, outside the brief, found by `recall`; an unknown film answered as not remembered; a fact saved and another forgotten. Sleep: three plain requests reached the tool; a fourth, asked again in the same session, got an empty backend answer, and the app carried out the sleep and Reachy said goodbye, which is the recovery working. Three real visits (log, counts only): the voice asked for `remember` three times and all three facts are in the store and in the brief; two sleeps each wrote a visit note 4 to 5 s after the robot lay down, one with a fact added.
+
+**Not verified.** The reconnect lines inside a visit. Whether a real evening's talk gives notes worth having: the first notes should be read on the robot.
 
 **Known limits.** Facts saved before today in English match only a query that shares their words. A visit interrupted between writing its facts and clearing the pending file is summarized again at the next start. Each sleep now makes one model call of a few seconds after the robot is already resting.
+
+## D-073 — What Reachy is asked to remember, it keeps (1.54.0, 2027-01-02)
+
+**The owner's words.** "you do need to ensure if user ask to remember it should remember".
+
+**What was checked first.** The three facts the owner asked Reachy to remember on 2027-01-02 are in the store and in the text the next visit starts with. The path works. Four ways it could still lose a requested fact were found in the code and in a trial.
+
+1. **A recognized person.** With a face recognized, a saved fact went only to that person's record. A visit starts with the shared facts and nobody recognized, and Live recognizes only on request, so the fact was out of reach at the next visit. D-072 sent sleep-time facts the same way.
+2. **A full store.** At 60 facts the oldest leaves, whether Reachy picked it up by itself or was asked to keep it. Each sleep can add four.
+3. **A correction by the model.** The sleep-time pass may remove a fact it judges corrected.
+4. **A day that moves.** The trial saved 「下禮拜三要去看牙醫」 as said. Read back a month later it names another Wednesday. The model that saves has no calendar.
+
+There is also the miss nobody can rule out: the backend answers 「記住了」 without calling the tool.
+
+**Decisions.**
+- **Asked facts are marked.** A fact saved through `memory save` carries `"asked": true` in `memory.v1.json`; other facts keep the old shape. A full store lets go of the oldest fact nobody asked for first. The sleep-time pass cannot remove an asked fact: only 「把…忘掉」 does. The brief lists visit notes, then asked facts, then the rest.
+- **A person's fact is also shared.** Saved while someone is recognized, the fact stays in that person's record and a copy goes to the shared store as `名字：事實`. Forgetting either removes both. Sleep-time facts of the one recognized person go the same way. This makes a person's voice-saved facts audible to whoever talks to Reachy next; in a family robot the owner's requirement outweighs that, and facts pushed from the Mac stay in the person's record only.
+- **The day is added in code.** A fact that speaks of 明天, 下禮拜三 or 週一 and holds no date gets 「（1月2日說的）」 (`memory.date_relative_fact`). The sleep-time prompt is given the visit's date and told to write dates.
+- **A second chance at sleep.** The sleep-time answer has a new list, `asked`: everything the person asked Reachy to remember that the store does not hold yet. Up to eight are saved as asked facts, outside the cap of four.
+- **The sleep-time call asks for low effort** (`MEMORY_LAST_CHAT_EFFORT`, default `low`), as the delegated backend does. It took 4 to 8 s at the default, against a timeout of 8 s, and 3 to 5 s at low.
+
+**Evidence.** Offline tests for each decision in `tests/test_memory.py` and `tests/test_sleep_summary.py`. On the robot, the new prompt on `gpt-6-luna` with a made-up visit holding three requests the store did not have and one it had: four runs of four returned exactly the three, dated, in 4.1 to 5.0 s. With a parking space among them it was returned in two runs of four; a place reads to the model like an address, which the prompt excludes.
+
+**Known limits.** The robot's clock is UTC, so between midnight and 08:00 in Taiwan the added day is the day before; visit notes have always been dated the same way. A request made in a visit that ends without sleep and without a later start is not seen by the second chance. The copy under a person's name is only as right as the recognition was.
+
+## D-074 — YouTube on a smart TV that is not a Chromecast (1.54.0, 2027-01-02)
+
+**The owner's words.** "there is a Samsung series 6 65TV in the same LAN, check if Reachy can cast to that TV, so that I can ask for youtube search and Reachy help me cast".
+
+**What is there.** Read from the robot, changing nothing: one TV on the robot's network at the second house, a 2017 Samsung Tizen set (UA65MU6103). It is not a Chromecast. It answers DIAL discovery, its DIAL service reports the YouTube app and a screen id, and YouTube's remote service (the one a phone's cast button uses) opens a session with that id and reads the player. The robot is in away mode there (D-063), so `youtube` already reaches `local_cast`, which until now found no TV.
+
+**Decisions.**
+- **A second kind of TV in `local_cast`.** `hanova/dial_tv.py` finds DIAL TVs by SSDP, starts the TV's own YouTube app on a video id, and drives the player through YouTube's remote service: play, pause, resume, seek, stop, state. It answers the same three calls in Home Assistant's shapes, so confirmation, stop, pause, resume and the kept place are the existing code.
+- **Only YouTube.** Such a TV cannot be handed a URL of ours. A family video or a picture is refused before anything is sent or paid for, with advice to say so.
+- **The same choice rule** (D-063) over both kinds: the named TV, else the only one; several and no name sends nothing and asks. A box that answers both ways is used as a Chromecast.
+- **Start order:** DIAL launch with the id, wait for the app and its screen id, read the player for 5 s, and send the video through the remote service only if it is not playing. One log line says which of the two started it.
+- **Stop leaves the app open.** `media_stop` and `turn_off` stop the video; the person may have been using the app.
+- **Addresses from the network are checked.** A discovery answer is used only when its URLs are plain HTTP on the private address that answered; redirects are not followed. Nothing logs a TV's name, address, screen id, token or a video id.
+- **No new dependency or setting.** The standard library for discovery and httpx, every request inside one time budget. `casttube`, which PyChromecast uses for the same remote service, was read for the protocol and not used: it calls without timeouts, and its reader failed on the TV's multi-part answer.
+- `HANOVA_AWAY_CAST` names the TV when there are several, as before.
+
+**Goes to YouTube.** The screen id, a video id and player commands, from the robot, as a phone sends them when it casts. The TV may show "Reachy" as the connected remote.
+
+**Limits.** The TV has to be on: nothing wakes it. Ads play first and are reported as buffering. With no Chromecast around, the first video after a start takes about 6 s longer while one is looked for. The remote service is YouTube's own and undocumented; it can change without notice.
+

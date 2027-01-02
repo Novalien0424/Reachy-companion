@@ -36,14 +36,20 @@ class MemoryFact:
     id: str
     text: str
     created_at: int
+    # The person asked Reachy to remember it. Such a fact outlives the ones
+    # Reachy picked up by itself: see `_fit` and `remove_memory_facts`.
+    asked: bool = False
 
     def to_json(self) -> dict[str, object]:
         """Return the persisted JSON shape used by the mobile app."""
-        return {
+        shape: dict[str, object] = {
             "id": self.id,
             "text": self.text,
             "createdAt": self.created_at,
         }
+        if self.asked:
+            shape["asked"] = True
+        return shape
 
 
 @dataclass(frozen=True)
@@ -100,7 +106,42 @@ def _fact_from_json(value: object) -> MemoryFact | None:
     if not normalized:
         return None
 
-    return MemoryFact(id=fact_id, text=normalized, created_at=int(created_at))
+    return MemoryFact(id=fact_id, text=normalized, created_at=int(created_at), asked=value.get("asked") is True)
+
+
+def _fit(facts: list[MemoryFact]) -> list[MemoryFact]:
+    """Keep at most `MAX_FACTS`, letting go of the oldest fact nobody asked for first."""
+    over = len(facts) - MAX_FACTS
+    if over <= 0:
+        return facts
+    gone = {fact.id for fact in [fact for fact in reversed(facts) if not fact.asked][:over]}
+    return [fact for fact in facts if fact.id not in gone][:MAX_FACTS]
+
+
+_RELATIVE_DAY = re.compile(
+    r"今天|今晚|明天|明晚|後天|昨天|前天|[這本下上]個?(?:禮拜|星期|週|周|月)|今年|明年|去年"
+    r"|(?:禮拜|星期|週|周)[一二三四五六日天]"
+    r"|\b(?:today|tonight|tomorrow|yesterday|(?:next|last|this) (?:week|weekend|month|year|mon|tue|wed|thu|fri|sat|sun)\w*)\b",
+    re.IGNORECASE,
+)
+_DATED = re.compile(r"\d{1,2}\s*月\s*\d{1,2}\s*[日號]|\d{4}-\d{2}-\d{2}")
+
+
+def shared_copy(person: str, fact: str) -> str:
+    """Return the shared-store text of a fact that is about *person*."""
+    return f"{person}：{fact}"
+
+
+def date_relative_fact(text: str, when: float | None = None) -> str:
+    """Add the day it was said to a fact that speaks of 明天 or 下禮拜三.
+
+    Such a fact is read back weeks later, when "next Wednesday" means another
+    day. The model that saves it has no calendar, so the day is added here.
+    """
+    if not _RELATIVE_DAY.search(text) or _DATED.search(text):
+        return text
+    day = time.localtime(when)
+    return f"{text.rstrip('。. ')}（{day.tm_mon}月{day.tm_mday}日說的）"
 
 
 def _read_memory_file(path: Path) -> list[MemoryFact]:
@@ -160,8 +201,12 @@ def list_memory_facts(instance_path: str | Path | None = None) -> list[MemoryFac
         return list(_read_memory_file(memory_path_for_instance(instance_path)))
 
 
-def add_memory_fact(instance_path: str | Path | None, text: str) -> MemoryFact | None:
-    """Store one short fact, deduplicating exact case-insensitive matches."""
+def add_memory_fact(instance_path: str | Path | None, text: str, *, asked: bool = False) -> MemoryFact | None:
+    """Store one short fact, deduplicating exact case-insensitive matches.
+
+    *asked* marks a fact the person asked Reachy to remember. Asking again for
+    a fact Reachy had picked up by itself marks that one.
+    """
     normalized = normalize_memory_text(text)
     if not normalized:
         return None
@@ -171,10 +216,14 @@ def add_memory_fact(instance_path: str | Path | None, text: str) -> MemoryFact |
         facts = _read_memory_file(path)
         existing = next((fact for fact in facts if fact.text.lower() == normalized.lower()), None)
         if existing is not None:
+            if asked and not existing.asked:
+                marked = MemoryFact(existing.id, existing.text, existing.created_at, asked=True)
+                _write_memory_file(path, [marked if fact.id == existing.id else fact for fact in facts])
+                return marked
             return existing
 
-        fact = MemoryFact(id=_make_id(), text=normalized, created_at=_now_ms())
-        _write_memory_file(path, [fact, *facts][:MAX_FACTS])
+        fact = MemoryFact(id=_make_id(), text=normalized, created_at=_now_ms(), asked=asked)
+        _write_memory_file(path, _fit([fact, *facts]))
         return fact
 
 
@@ -210,12 +259,16 @@ def add_visit_note(instance_path: str | Path | None, text: str, visited_at: floa
         return note
 
 
-def remove_memory_facts(instance_path: str | Path | None, ids: Collection[str]) -> int:
-    """Remove the facts with exactly these ids and return how many there were."""
+def remove_memory_facts(instance_path: str | Path | None, ids: Collection[str], *, spare_asked: bool = False) -> int:
+    """Remove the facts with exactly these ids and return how many there were.
+
+    With *spare_asked* a fact the person asked for stays: only their own
+    request to forget it removes it (`forget_memory_fact`).
+    """
     path = memory_path_for_instance(instance_path)
     with _STORE_LOCK:
         facts = _read_memory_file(path)
-        kept = [fact for fact in facts if fact.id not in ids]
+        kept = [fact for fact in facts if fact.id not in ids or (spare_asked and fact.asked)]
         if len(kept) < len(facts):
             _write_memory_file(path, kept)
             drop_unreadable_copy(path)
@@ -274,12 +327,13 @@ def rank_facts(query: str, texts: Sequence[str], limit: int) -> list[str]:
 def memory_brief(instance_path: str | Path | None, *, budget_chars: int = 600) -> str:
     """Return the bounded memory block a Live session starts with, or "".
 
-    Visit notes come first, then the other facts, each newest first. Only whole
-    bullets are included, and the header counts towards the budget.
+    Visit notes come first, then what the person asked Reachy to remember, then
+    the other facts, each newest first. Only whole bullets are included, and
+    the header counts towards the budget.
     """
     facts = list_memory_facts(instance_path)
-    # Stable sort: both groups keep the store's newest-first order.
-    facts.sort(key=lambda fact: not fact.text.startswith(LAST_CHAT_PREFIX))
+    # Stable sort: each group keeps the store's newest-first order.
+    facts.sort(key=lambda fact: (not fact.text.startswith(LAST_CHAT_PREFIX), not fact.asked))
     brief = _BRIEF_HEADER
     for fact in facts:
         bullet = f"\n- {fact.text}"

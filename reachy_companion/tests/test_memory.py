@@ -17,6 +17,7 @@ from reachy_companion.memory import (
     add_memory_fact,
     list_memory_facts,
     clear_memory_facts,
+    date_relative_fact,
     forget_memory_fact,
     remove_memory_facts,
     format_memory_for_prompt,
@@ -111,14 +112,51 @@ async def test_memory_tools_use_instance_storage(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_remember_scopes_to_current_person(tmp_path: Path) -> None:
-    """With a recognized person, remember stores the fact on that person, not in global memory."""
+    """With a recognized person the fact is theirs, and the shared store holds it under their name.
+
+    A visit starts with the shared facts and nobody recognized: a fact kept
+    only on the person would be forgotten at the next visit (D-073).
+    """
     deps = _deps(tmp_path, current_person="Lena")
 
     result = await Remember()(deps, fact="Likes oolong tea")
 
     assert result["scope"] == "person:Lena"
     assert [fact.text for fact in facts_for_person(tmp_path, "Lena")] == ["Likes oolong tea"]
-    assert list_memory_facts(tmp_path) == []
+    assert [(fact.text, fact.asked) for fact in list_memory_facts(tmp_path)] == [("Lena：Likes oolong tea", True)]
+    assert "Lena：Likes oolong tea" in memory_brief(tmp_path)
+
+    # Forgetting it, recognized or not, leaves neither copy.
+    assert (await Forget()(deps, query="oolong"))["scope"] == "person:Lena"
+    assert list_memory_facts(tmp_path) == [] and facts_for_person(tmp_path, "Lena") == []
+    await Remember()(deps, fact="Likes oolong tea")
+    assert (await Forget()(_deps(tmp_path), query="oolong"))["scope"] == "global"
+    assert list_memory_facts(tmp_path) == [] and facts_for_person(tmp_path, "Lena") == []
+
+
+@pytest.mark.asyncio
+async def test_what_the_person_asked_to_remember_is_kept_first_and_last(tmp_path: Path) -> None:
+    """An asked fact is dated, leads the brief, and is the last to leave a full store."""
+    result = await Remember()(_deps(tmp_path), fact="下禮拜三要去看牙醫")
+    assert result["saved"] == date_relative_fact("下禮拜三要去看牙醫")
+    assert result["saved"].startswith("下禮拜三要去看牙醫（") and result["saved"].endswith("日說的）")
+    assert date_relative_fact("3月5日要去看牙醫") == "3月5日要去看牙醫"
+    assert date_relative_fact("家裡養了一隻柴犬") == "家裡養了一隻柴犬"
+
+    for index in range(MAX_FACTS + 5):
+        add_memory_fact(tmp_path, f"picked up {index}")
+    facts = list_memory_facts(tmp_path)
+    assert len(facts) == MAX_FACTS
+    assert [fact.text for fact in facts if fact.asked] == [result["saved"]]
+    assert "picked up 0" not in {fact.text for fact in facts}
+    assert memory_brief(tmp_path).splitlines()[1] == f"- {result['saved']}"
+
+    # Asking for a fact Reachy had picked up marks that one; the file keeps the old shape otherwise.
+    again = add_memory_fact(tmp_path, f"picked up {MAX_FACTS + 4}", asked=True)
+    assert again is not None and again.asked
+    stored = json.loads((tmp_path / "memory.v1.json").read_text(encoding="utf-8"))["facts"]
+    assert sum(1 for item in stored if item.get("asked") is True) == 2
+    assert all(set(item) <= {"id", "text", "createdAt", "asked"} for item in stored)
 
 
 @pytest.mark.asyncio

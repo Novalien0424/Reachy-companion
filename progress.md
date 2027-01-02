@@ -5,7 +5,19 @@ in git: the last full version of this file is at commit `0f67ce8`.
 
 ## Current state
 
-**1.53.0 built, not installed; 1.52.1 installed, 2027-01-01.** The owner
+**1.54.0 built; 1.53.0 installed and shown working, 2027-01-02.** The owner
+said to deploy 1.53.0. Installed with the app stopped; on the robot the
+scripted caller answered from the start-of-visit brief, found an older fact
+through `recall`, saved and forgot, and slept on request, and a repeated sleep
+request the backend left empty was carried out by the app. Three real visits
+saved three requested facts and wrote two visit notes. The owner then asked
+that a request to remember always holds (D-073: asked facts are marked,
+protected, dated, shared under a recognized person's name, and caught at sleep
+when missed) and that Reachy cast YouTube to the Samsung TV at the second
+house (D-074: a DIAL route beside the Chromecast one). The TV was found and
+read from the robot; someone was watching it, so nothing was sent.
+
+**1.53.0 built 2027-01-01 (installed 2027-01-02); 1.52.1 installed, 2027-01-01.** The owner
 reported that telling Reachy to sleep failed a couple of times and asked for a
 better memory. The log shows two hand-overs the backend answered without the
 sleep tool before a third worked; sixteen scripted sessions could not repeat

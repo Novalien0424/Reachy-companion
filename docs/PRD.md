@@ -91,12 +91,19 @@ and interruption history.
 - **Facts about people.** It saves facts people tell it and forgets them on
   request. While someone is recognized, the facts go into that person's own
   record, and Reachy brings them up on later visits.
+- **Asked to remember, it remembers.** A fact someone asks Reachy to keep is
+  marked. It leaves a full store last, only a request to forget removes it,
+  and the next visit starts with it. A fact that names a relative day gets
+  the day it was said. A recognized person's fact is also kept in the shared
+  store under their name, so it is there whoever wakes Reachy. A request the
+  helper did not save is caught when Reachy goes to sleep.
 - **Memory from the first second.** A Live visit starts with the shared facts
   and the last two visit notes in view, within 600 characters, and Reachy
   looks up anything older on a question.
 - **Visit notes.** Going to sleep writes down the visit whether or not anyone
-  was recognized: a short note, up to four lasting facts people shared, and
-  corrections to earlier ones. A recognized person also gets their own note.
+  was recognized: a short note, up to four lasting facts people shared,
+  anything it was asked to remember and had not saved, and corrections to
+  earlier facts it picked up itself. A recognized person also gets their own note.
   Passwords, addresses, payment details and health diagnoses are never kept.
 - **People backend.** A Mac-side backend (`companion_backend/`, home network
   only) manages people:
@@ -123,6 +130,9 @@ and interruption history.
     played in one step. When nothing fits, Reachy asks before trying YouTube;
   - YouTube;
   - a picture Reachy draws with AI.
+  - away from home with no Chromecast, a smart TV that answers DIAL (a
+    Samsung, for one) takes YouTube videos, with pause, resume and stop. It
+    cannot show family videos or pictures (D-074).
 - **Google Drive:** list recent files, move one to the trash, upload a camera
   photo.
 - **Email.** It reads the recipients, the subject and the whole body back word

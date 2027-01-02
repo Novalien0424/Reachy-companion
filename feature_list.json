@@ -1,28 +1,44 @@
 {
   "items": [
     {
+      "id": "TV-1540-DIAL-YOUTUBE",
+      "behavior": "Away from home, with a DIAL smart TV on Reachy's network and no Chromecast, 「在 YouTube 找…放到電視」 starts that video in the TV's own YouTube app; 「暫停」「繼續」「停」 act on it. A family video or a picture is refused with the reason, and no picture is paid for.",
+      "verification": "At the second house with the Samsung on: ask Reachy for a YouTube video on the TV. The video starts within about 25 s and Reachy names it. Say 暫停, 繼續, then 停. The log shows `dial tv: the app launch started the video` or `… sent it to the running app`, and no TV name or address.",
+      "state": "implemented-unverified",
+      "evidence": "Robot, 2027-01-02, read-only: the TV answers DIAL, reports its YouTube app and a screen id, and the remote session reads the player (state, position, duration) while someone watched. Nothing was sent to it. Offline: tests/test_dial_tv.py, tests/test_away_mode.py; full suite 2885 passed, 30 skipped.",
+      "next_action": "install 1.54.0; first real cast when the TV is free"
+    },
+    {
+      "id": "LIVE-1540-ASKED-MEMORY",
+      "behavior": "A fact Reachy is asked to remember is kept: it is marked, leaves a full store last, cannot be removed by the sleep-time pass, leads the start-of-visit brief, carries the day it was said when it speaks of a relative day, is also in the shared store when a person was recognized, and is caught at sleep if the helper did not save it.",
+      "verification": "On the robot in Solo: say 「幫我記住，我下禮拜三要去看牙醫」 and 「幫我記住，備用鑰匙在玄關的抽屜」, then 「去睡覺」. Wake it and ask 「我什麼時候要看牙醫？」 and 「備用鑰匙在哪裡？」: both answered, the first with a date. In `memory.v1.json` both facts carry `\"asked\": true`.",
+      "state": "implemented-unverified",
+      "evidence": "Offline: tests/test_memory.py (asked facts kept first and last, a person's fact shared and forgotten in both places), tests/test_sleep_summary.py (a missed request caught at sleep, a summary cannot drop an asked fact, low effort). Robot, 2027-01-02, the sleep-time prompt on gpt-6-luna with made-up visits: three missed requests returned, dated, in four runs of four (docs/live-tests.md).",
+      "next_action": "install 1.54.0, then the verification above"
+    },
+    {
       "id": "LIVE-1530-SLEEP-RECOVERY",
       "behavior": "A plain spoken sleep request that Live hands over is carried out even when the backend answers it without calling `go_to_sleep` or fails: the app runs the tool, Reachy says one goodbye and rests. Other talk about sleep is left to the model.",
       "verification": "On the Wireless robot in Solo, at the start of a visit and again mid-visit: say 「去睡覺」. Reachy must say goodbye and lie down within about 12 s, first time, five visits in a row. The log shows either `Tool call: go_to_sleep` after `Live delegation`, or `Live backend answered without a tool` followed by `Live sleep request carried out locally`.",
-      "state": "implemented-unverified",
-      "evidence": "Robot log, 2027-01-01, counts only: two hand-overs with no tool call, then a third that slept. Scripted caller on the installed 1.52.1, 2027-01-01: 15 of 15 plain requests in 16 sessions reached the tool; one repeat was answered in words only (docs/live-tests.md). Offline: tests/test_live_delegation.py, the five sleep-recovery tests; full suite 2816 passed, 30 skipped. 1.53.0 is not installed.",
-      "next_action": "owner: allow the 1.53.0 wheel copy; then the verification above"
+      "state": "dev-verified",
+      "evidence": "Robot log, 2027-01-01, counts only: two hand-overs with no tool call, then a third that slept. Scripted caller on the installed 1.52.1, 2027-01-01: 15 of 15 plain requests in 16 sessions reached the tool; one repeat was answered in words only (docs/live-tests.md). Offline: tests/test_live_delegation.py, the five sleep-recovery tests; full suite 2816 passed, 30 skipped. 1.53.0 is not installed. Installed 2027-01-02. On the robot, scripted caller, installed 1.53.0: three plain requests reached the tool; a fourth in the same session got an empty backend answer and the app carried out the sleep with a goodbye (`APPEND instructions` in the trial output). Three real visits that day each ended with `Tool call: go_to_sleep` on the first hand-over.",
+      "next_action": "owner: by voice, 「去睡覺」 as the first sentence of a visit, five visits"
     },
     {
       "id": "LIVE-1530-MEMORY-BRIEF",
       "behavior": "A Live visit starts with the shared facts and the last two visit notes in view (at most 600 characters, background data). Reachy answers from it without a lookup, looks up older matters by similar wording, and saves or forgets a fact when asked. A reconnect inside a visit carries the last eight lines over.",
       "verification": "On the robot in Solo: say 「幫我記住，我養了一隻貓叫橘子」, then 「去睡覺」. Wake it and ask 「我的貓叫什麼？」: the answer must be 橘子 with no `Live delegation` line before it. Ask about something never told: Reachy says it does not remember.",
-      "state": "implemented-unverified",
-      "evidence": "Robot, 2027-01-01, scripted caller, made-up facts, 1.53.0 text over the installed 1.52.1: brief accepted, silent until spoken to, two questions answered from it with no hand-over, unknown film answered 「我不記得」, save and forget changed the temporary store (docs/live-tests.md). Offline: tests/test_memory.py, tests/test_live_handler.py, tests/test_live_skill_matrix.py recall tests. 1.53.0 is not installed.",
-      "next_action": "owner: allow the 1.53.0 wheel copy; then the verification above"
+      "state": "dev-verified",
+      "evidence": "Robot, 2027-01-01, scripted caller, made-up facts, 1.53.0 text over the installed 1.52.1: brief accepted, silent until spoken to, two questions answered from it with no hand-over, unknown film answered 「我不記得」, save and forget changed the temporary store (docs/live-tests.md). Offline: tests/test_memory.py, tests/test_live_handler.py, tests/test_live_skill_matrix.py recall tests. 1.53.0 is not installed. Installed 2027-01-02. On the robot, scripted caller, installed 1.53.0, 26 made-up facts: a fact in the brief answered with no hand-over, a fact outside it found by `recall`, an unknown one answered as not remembered, save and forget changed the store. Real store, shape only: the three facts the owner asked for are stored and in the brief.",
+      "next_action": "owner: by voice, ask after a night for something told the day before"
     },
     {
       "id": "LIVE-1530-SLEEP-CONSOLIDATION",
       "behavior": "Going to sleep writes the visit down whether or not anyone was recognized: one shared visit note (two kept), up to four lasting facts in Taiwan Traditional Chinese, and removal of facts the visit corrected. Solo visits are recorded. Nothing sensitive is kept, and commands or TV speech leave nothing. A visit the model could not summarize is summarized at the next start.",
       "verification": "On the robot in Solo: tell Reachy two lasting things and one correction of an earlier fact, then 「去睡覺」. The log must show `Sleep summary: people=0 visit_note=1 added=2 dropped=1` within about 10 s. Wake it and ask 「上次我們聊了什麼？」.",
-      "state": "implemented-unverified",
-      "evidence": "Robot, 2027-01-01: the old default model `gpt-5-mini` answered 404 deprecated; the new prompt on `gpt-6-luna` gave the expected JSON for three made-up visits in 1.7 to 4.3 s (docs/live-tests.md). Offline: tests/test_sleep_summary.py, tests/test_sleep_summary_pending.py; full suite 2816 passed, 30 skipped. The writing into the robot's store has not run on the robot. 1.53.0 is not installed.",
-      "next_action": "owner: allow the 1.53.0 wheel copy; then the verification above and a read of the first real notes"
+      "state": "dev-verified",
+      "evidence": "Robot, 2027-01-01: the old default model `gpt-5-mini` answered 404 deprecated; the new prompt on `gpt-6-luna` gave the expected JSON for three made-up visits in 1.7 to 4.3 s (docs/live-tests.md). Offline: tests/test_sleep_summary.py, tests/test_sleep_summary_pending.py; full suite 2816 passed, 30 skipped. The writing into the robot's store has not run on the robot. 1.53.0 is not installed. Installed 2027-01-02. Robot log of two real visits: `Sleep summary: people=0 visit_note=1 added=0 dropped=0` and `… added=1 …`, each 4 to 5 s after `kept the visit`.",
+      "next_action": "owner: read the first notes on the robot; see LIVE-1540-ASKED-MEMORY"
     },
     {
       "id": "LIVE-1520-SPEAKER-YOUTUBE",

@@ -25,7 +25,7 @@ from jsonschema import Draft202012Validator
 
 from reachy_companion import wifi_profiles
 from reachy_companion.hanova import settings
-from reachy_companion.memory import rank_facts, list_memory_facts
+from reachy_companion.memory import rank_facts, shared_copy, list_memory_facts
 from reachy_companion.people import facts_for_person
 from reachy_companion.toolboxes import CORE_TOOL_NAMES
 from reachy_companion.live.stills import shrink_jpeg
@@ -121,7 +121,9 @@ def _recall(deps: ToolDependencies, query: str) -> dict[str, Any]:
     # A person's own facts only while the robot recognizes them. Never read the face registry.
     person = deps.current_person
     texts = [fact.text for fact in facts_for_person(deps.instance_path, person)] if person else []
-    texts += [fact.text for fact in list_memory_facts(deps.instance_path)]
+    # A person's saved fact also has a copy in the shared store (`Remember`).
+    copies = {shared_copy(person, text) for text in texts} if person else set()
+    texts += [fact.text for fact in list_memory_facts(deps.instance_path) if fact.text not in copies]
     matches = [text[:160] for text in rank_facts(query, texts, 4)]
     if not matches:
         return {"memories": [], "note": "沒有找到相關記憶。就說不記得，不要猜。"}

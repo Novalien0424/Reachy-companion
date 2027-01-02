@@ -654,23 +654,56 @@ def test_a_visit_with_nobody_recognized_reaches_the_shared_store(tmp_path: Path)
     """Live rarely recognizes anyone; the visit note and its facts go to the household."""
     written, fake = _write(_visit_deps(tmp_path), _answer(visit="聊到下週的考試", add=["下週要考試", "喜歡爵士樂"]))
     assert written == 3
-    assert set(_shared(tmp_path)) == {sleep_summary.format_last_chat_fact("聊到下週的考試"), "下週要考試", "喜歡爵士樂"}
+    dated = memory.date_relative_fact("下週要考試")
+    assert dated.startswith("下週要考試（") and dated.endswith("日說的）")
+    assert set(_shared(tmp_path)) == {sleep_summary.format_last_chat_fact("聊到下週的考試"), dated, "喜歡爵士樂"}
     assert people.list_people(tmp_path) == []
     assert "user: 我下週要考試" in fake.calls[0]["messages"][1]["content"]
 
 
 def test_added_facts_belong_to_the_only_person_present(tmp_path: Path) -> None:
-    """With exactly one name the facts are theirs; with two nobody is guessed."""
+    """With exactly one name the facts are theirs, and shared under that name; with two nobody is guessed."""
     written, _ = _write(
-        _visit_deps(tmp_path / "one", "小諾"), _answer(people={"小諾": "聊到考試"}, visit="聊到考試", add=["下週要考試"])
+        _visit_deps(tmp_path / "one", "小諾"), _answer(people={"小諾": "聊到考試"}, visit="聊到考試", add=["喜歡爵士樂"])
     )
     assert written == 3
-    assert "下週要考試" in [f.text for f in people.facts_for_person(tmp_path / "one", "小諾")]
-    assert _shared(tmp_path / "one") == [sleep_summary.format_last_chat_fact("聊到考試")]
+    assert "喜歡爵士樂" in [f.text for f in people.facts_for_person(tmp_path / "one", "小諾")]
+    # A visit starts with the shared store and nobody recognized: the fact has to be there.
+    assert set(_shared(tmp_path / "one")) == {sleep_summary.format_last_chat_fact("聊到考試"), "小諾：喜歡爵士樂"}
 
-    _write(_visit_deps(tmp_path / "two", "小諾", "雲霓"), _answer(add=["下週要考試"]))
-    assert _shared(tmp_path / "two") == ["下週要考試"]
+    _write(_visit_deps(tmp_path / "two", "小諾", "雲霓"), _answer(add=["喜歡爵士樂"]))
+    assert _shared(tmp_path / "two") == ["喜歡爵士樂"]
     assert people.facts_for_person(tmp_path / "two", "小諾") == []
+
+
+def test_a_missed_request_to_remember_is_caught_at_sleep(tmp_path: Path) -> None:
+    """What the person asked for is kept as asked, beyond the cap on picked-up facts, and dated."""
+    asked = ["鑰匙放在玄關的抽屜", "下禮拜三要看牙醫"]
+    written, fake = _write(_visit_deps(tmp_path), _answer(asked=asked, add=["事一", "事二", "事三", "事四", "事五"]))
+    assert written == 2 + sleep_summary.MAX_ADDED_FACTS
+    facts = {fact.text: fact.asked for fact in memory.list_memory_facts(tmp_path)}
+    assert facts["鑰匙放在玄關的抽屜"] is True
+    assert facts[memory.date_relative_fact("下禮拜三要看牙醫")] is True
+    assert facts["事一"] is False and "事五" not in facts
+    assert "來訪日期：" in fake.calls[0]["messages"][1]["content"]
+
+
+def test_the_summary_call_asks_for_low_effort_unless_told_otherwise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The call is quick by default; an empty setting leaves the parameter out."""
+    _, fake = _write(_visit_deps(tmp_path / "a"), _answer())
+    assert fake.calls[0]["reasoning_effort"] == "low"
+    monkeypatch.setenv("MEMORY_LAST_CHAT_EFFORT", "")
+    _, fake = _write(_visit_deps(tmp_path / "b"), _answer())
+    assert "reasoning_effort" not in fake.calls[0]
+
+
+def test_a_summary_cannot_drop_what_the_person_asked_to_remember(tmp_path: Path) -> None:
+    """Only the person's own request to forget removes an asked fact."""
+    asked = memory.add_memory_fact(tmp_path, "生日是五月二日", asked=True)
+    picked_up = memory.add_memory_fact(tmp_path, "喜歡爵士樂")
+    assert asked is not None and picked_up is not None
+    _write(_visit_deps(tmp_path), _answer(drop=[asked.id, picked_up.id]))
+    assert _shared(tmp_path) == ["生日是五月二日"]
 
 
 def test_drop_removes_only_ids_the_model_was_shown(tmp_path: Path) -> None:
@@ -681,7 +714,7 @@ def test_drop_removes_only_ids_the_model_was_shown(tmp_path: Path) -> None:
     assert old is not None and note is not None
     written, fake = _write(_visit_deps(tmp_path), _answer(add=["考試改到週一"], drop=[old.id, note.id, "m_nope"]))
     assert written == 1
-    assert set(_shared(tmp_path)) == {"考試改到週一", "考試在週五之後要慶祝", note.text}
+    assert set(_shared(tmp_path)) == {memory.date_relative_fact("考試改到週一"), "考試在週五之後要慶祝", note.text}
     prompt = fake.calls[0]["messages"][1]["content"]
     assert f"[{old.id}] 考試在週五" in prompt
     assert note.id not in prompt and "聊了機器人" not in prompt

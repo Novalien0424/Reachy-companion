@@ -278,5 +278,5 @@ def test_a_kept_visit_without_names_is_summarized_later(tmp_path: Path, monkeypa
     assert not _pending(tmp_path).exists()
     assert [f.text for f in memory.list_memory_facts(tmp_path)] == [
         sleep_summary.format_last_chat_fact("聊到考試", visit["saved_at"]),
-        "下週要考試",
+        memory.date_relative_fact("下週要考試", visit["saved_at"]),
     ]

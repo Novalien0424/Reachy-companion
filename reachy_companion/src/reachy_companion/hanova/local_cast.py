@@ -1,4 +1,4 @@
-"""Cast straight to a Chromecast on the network Reachy is on, without Home Assistant (D-063).
+"""Cast straight to a TV on the network Reachy is on, without Home Assistant (D-063).
 
 Away from home there is no Home Assistant to cast through, but the TV next to
 Reachy is on the same Wi-Fi. This module answers the three calls `ha_client`
@@ -11,6 +11,10 @@ Which TV: the one `nas play` was given by name, else `HANOVA_AWAY_CAST`, else
 the only one with a screen. With several and no name nothing is cast: family
 videos must not appear on a stranger's TV because it answered first.
 
+Two kinds of TV are found, side by side: a Chromecast or Google TV, which plays
+anything, and a smart TV that answers DIAL (`dial_tv`), which plays only
+YouTube. A box that is both is used as a Chromecast.
+
 PyChromecast is synchronous and keeps a socket thread, so every call runs in a
 worker thread behind one lock, and the connection is kept between calls.
 Nothing here logs a TV's name or address.
@@ -21,9 +25,10 @@ import time
 import asyncio
 import logging
 import threading
-from typing import Any, Dict, List, Callable
+from typing import Any, Dict, List, Callable, Protocol
+from concurrent.futures import ThreadPoolExecutor
 
-from reachy_companion.hanova import redact, settings
+from reachy_companion.hanova import redact, dial_tv, settings
 
 
 logger = logging.getLogger(__name__)
@@ -37,9 +42,41 @@ _DISCOVER_SETTLE_S = 2.5
 _CONNECT_S = 8.0
 _COMMAND_S = 10.0
 
+_YOUTUBE_ONLY = (
+    "The TV here is not a Chromecast, so only YouTube videos can be sent to it. Nothing was sent. Tell the person "
+    "that family videos and pictures need a Chromecast or Google TV."
+)
+
+
+class TvLink(Protocol):
+    """A kept connection to one TV, of either kind."""
+
+    takes_urls: bool
+
+    @property
+    def name(self) -> str:
+        """Return the TV's own name."""
+
+    def alive(self) -> bool:
+        """Return whether the connection can still be used."""
+
+    def play(self, fields: Dict[str, Any]) -> None:
+        """Start a YouTube id, or a URL when `takes_urls`."""
+
+    def command(self, service: str, data: Dict[str, Any]) -> None:
+        """Carry out one media_player service."""
+
+    def state(self) -> Dict[str, Any]:
+        """Return a Home Assistant state object."""
+
+    def close(self) -> None:
+        """Let the TV go."""
+
+
 _LOCK = threading.Lock()
-_cast: Any = None
+_tv: TvLink | None = None
 _wanted: str = ""
+_found_as: str = ""  # the wanted name `_tv` was found by, which can be its DIAL name
 
 
 class LocalCastError(RuntimeError):
@@ -64,20 +101,23 @@ def _wanted_name() -> str:
 
 def device_name() -> str | None:
     """Return the connected TV's own name, so Reachy can say where the video went."""
-    cast = _cast
-    return str(cast.cast_info.friendly_name) if cast is not None else None
+    tv = _tv
+    return tv.name if tv is not None else None
+
+
+def url_refusal() -> str | None:
+    """Return the advice for a picture or family video when the connected TV plays only YouTube, else None."""
+    tv = _tv
+    return _YOUTUBE_ONLY if tv is not None and not tv.takes_urls else None
 
 
 def _matches(friendly_name: str | None, wanted: str) -> bool:
     return wanted.casefold() in (friendly_name or "").casefold()
 
 
-def _discover(wanted: str) -> List[Any]:
-    """Return the Cast devices with a screen seen on this network. Blocking."""
+def _scan_casts(wanted: str) -> List[Any]:
+    """Return every Cast device seen on this network, stopping early at one named *wanted*. Blocking."""
     import zeroconf
-    from pychromecast.dial import get_cast_type
-    from pychromecast.const import CAST_TYPE_CHROMECAST
-    from pychromecast.models import CastInfo, HostServiceInfo
     from pychromecast.discovery import CastBrowser, SimpleCastListener
 
     zconf = zeroconf.Zeroconf()
@@ -95,24 +135,54 @@ def _discover(wanted: str) -> List[Any]:
             if not wanted and settled is not None and time.monotonic() >= settled:
                 break
             time.sleep(0.1)
-        found = list(browser.devices.values())
+        return list(browser.devices.values())
     finally:
         browser.stop_discovery()
         zconf.close()
-    screens = []
-    for info in found:
-        if wanted and not _matches(info.friendly_name, wanted):
+
+
+def _screen(info: Any) -> Any:
+    """Return how to reach this Cast device if it has a screen, else None."""
+    from pychromecast.dial import get_cast_type
+    from pychromecast.const import CAST_TYPE_CHROMECAST
+    from pychromecast.models import CastInfo, HostServiceInfo
+
+    # By address rather than mDNS name: the browser that found it is already closed.
+    direct = CastInfo(
+        {HostServiceInfo(info.host, info.port)}, info.uuid, info.model_name, info.friendly_name,
+        info.host, info.port, info.cast_type, info.manufacturer,
+    )
+    if direct.cast_type is None:
+        direct = get_cast_type(direct, None, timeout=4)
+    return direct if direct.cast_type == CAST_TYPE_CHROMECAST else None
+
+
+def _scan_dial() -> List[dial_tv.DialDevice]:
+    try:
+        return dial_tv.discover()
+    except Exception as exc:  # noqa: BLE001 - a Chromecast can still be used
+        logger.warning("local cast: looking for DIAL TVs failed: %s", redact.error(exc))
+        return []
+
+
+def _discover(wanted: str) -> List[Any]:
+    """Return the TVs of both kinds on this network, by name when one is wanted. Blocking."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        casts, dials = pool.submit(_scan_casts, wanted), pool.submit(_scan_dial)
+        by_host = {device.host: device for device in dials.result()}
+        seen = casts.result()
+    found: List[Any] = []
+    for info in seen:
+        twin = by_host.get(info.host)
+        # A box that answers both ways can carry a different name in each.
+        names = [info.friendly_name, twin.friendly_name if twin else None]
+        if wanted and not any(_matches(name, wanted) for name in names):
             continue
-        # By address rather than mDNS name: the browser above is already closed.
-        direct = CastInfo(
-            {HostServiceInfo(info.host, info.port)}, info.uuid, info.model_name, info.friendly_name,
-            info.host, info.port, info.cast_type, info.manufacturer,
-        )
-        if direct.cast_type is None:
-            direct = get_cast_type(direct, None, timeout=4)
-        if direct.cast_type == CAST_TYPE_CHROMECAST:
-            screens.append(direct)
-    return screens
+        screen = _screen(info)
+        if screen is not None:
+            found.append(screen)
+            by_host.pop(info.host, None)
+    return found + [device for device in by_host.values() if not wanted or _matches(device.friendly_name, wanted)]
 
 
 def _pick(screens: List[Any], wanted: str) -> Any:
@@ -128,7 +198,7 @@ def _pick(screens: List[Any], wanted: str) -> Any:
             "takes its name in screen, and later videos and pictures go to the same TV."
         )
     raise LocalCastError(
-        (f"No TV named {wanted} was" if wanted else "No Chromecast or Google TV was")
+        (f"No TV named {wanted} was" if wanted else "No TV was")
         + " found on the network Reachy is on. Nothing was sent. Tell the person the TV has to be on, and on the "
         "same Wi-Fi as Reachy; guest and hotel Wi-Fi often hides it."
     )
@@ -146,30 +216,63 @@ def _open(info: Any) -> Any:
     return cast
 
 
+class _Chromecast:
+    """A connected Chromecast as a `TvLink`."""
+
+    takes_urls = True
+
+    def __init__(self, cast: Any) -> None:
+        self._cast = cast
+
+    @property
+    def name(self) -> str:
+        return str(self._cast.cast_info.friendly_name)
+
+    def alive(self) -> bool:
+        return bool(self._cast.socket_client.is_connected)
+
+    def play(self, fields: Dict[str, Any]) -> None:
+        _play(self._cast, fields)
+
+    def command(self, service: str, data: Dict[str, Any]) -> None:
+        _command(self._cast, service, data)
+
+    def state(self) -> Dict[str, Any]:
+        return _state(self._cast)
+
+    def close(self) -> None:
+        self._cast.disconnect(timeout=1)
+
+
+def _link(info: Any) -> TvLink:
+    return dial_tv.DialTv(info) if isinstance(info, dial_tv.DialDevice) else _Chromecast(_open(info))
+
+
 def _drop() -> None:
-    global _cast
-    cast, _cast = _cast, None
-    if cast is not None:
+    global _tv
+    tv, _tv = _tv, None
+    if tv is not None:
         try:
-            cast.disconnect(timeout=1)
+            tv.close()
         except Exception as exc:  # noqa: BLE001 - it is being thrown away
             logger.info("local cast: closing the old connection failed: %s", redact.error(exc))
 
 
-def _connected() -> Any:
+def _connected() -> TvLink:
     """Return a live connection to the chosen TV, finding it first when needed. Holds `_LOCK`."""
-    global _cast
+    global _tv, _found_as
     wanted = _wanted_name()
-    if _cast is not None:
-        if _cast.socket_client.is_connected and (not wanted or _matches(_cast.cast_info.friendly_name, wanted)):
-            return _cast
+    if _tv is not None:
+        if _tv.alive() and (not wanted or wanted == _found_as or _matches(_tv.name, wanted)):
+            return _tv
         _drop()
-    _cast = _open(_pick(_discover(wanted), wanted))
+    _tv = _link(_pick(_discover(wanted), wanted))
+    _found_as = wanted
     logger.info("local cast: connected to a TV")
-    return _cast
+    return _tv
 
 
-def _run(work: Callable[[Any], Any]) -> Dict[str, Any]:
+def _run(work: Callable[[TvLink], Any]) -> Dict[str, Any]:
     """Run one blocking operation on the TV and shape it like a Home Assistant reply."""
     if not _LOCK.acquire(timeout=_COMMAND_S):
         return {"ok": False, "error": "the TV is still busy with the previous request"}
@@ -185,7 +288,7 @@ def _run(work: Callable[[Any], Any]) -> Dict[str, Any]:
         _LOCK.release()
 
 
-async def _in_thread(work: Callable[[Any], Any], timeout_s: float) -> Dict[str, Any]:
+async def _in_thread(work: Callable[[TvLink], Any], timeout_s: float) -> Dict[str, Any]:
     try:
         return await asyncio.wait_for(asyncio.to_thread(_run, work), timeout=timeout_s)
     except asyncio.TimeoutError:
@@ -245,19 +348,25 @@ def _state(cast: Any) -> Dict[str, Any]:
     }
 
 
+def _start(tv: TvLink, fields: Dict[str, Any]) -> None:
+    if not fields.get("youtube_id") and not tv.takes_urls:
+        raise LocalCastError(_YOUTUBE_ONLY)
+    tv.play(fields)
+
+
 async def run_script(fields: Dict[str, Any], timeout_s: float) -> Dict[str, Any]:
     """Stand in for the operator's cast scripts: play a URL or a YouTube id."""
-    return await _in_thread(lambda cast: _play(cast, fields), timeout_s)
+    return await _in_thread(lambda tv: _start(tv, fields), timeout_s)
 
 
 async def call_service(service: str, data: Dict[str, Any], timeout_s: float) -> Dict[str, Any]:
     """Stand in for one `media_player` service."""
-    return await _in_thread(lambda cast: _command(cast, service, data), timeout_s)
+    return await _in_thread(lambda tv: tv.command(service, data), timeout_s)
 
 
 async def get_state(timeout_s: float) -> Dict[str, Any]:
     """Stand in for the TV entity's state object."""
-    return await _in_thread(_state, timeout_s)
+    return await _in_thread(lambda tv: tv.state(), timeout_s)
 
 
 def reset() -> None:

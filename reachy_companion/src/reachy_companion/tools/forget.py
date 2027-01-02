@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from reachy_companion.memory import forget_memory_fact
+from reachy_companion.memory import shared_copy, forget_memory_fact
 from reachy_companion.people import forget_person_fact
 from reachy_companion.tools.core_tools import Tool, ToolDependencies
 
@@ -57,6 +57,8 @@ class Forget(Tool):
                 if len(person_result.candidates) > 1:
                     person_response["other_matches"] = [fact.text for fact in person_result.candidates[1:]]
 
+                # Its copy in the shared store goes with it (`Remember`).
+                forget_memory_fact(deps.instance_path, query=shared_copy(person, person_result.removed.text))
                 logger.info(
                     "Tool call: forget person=%s query=%s removed=%s",
                     person[:40],
@@ -69,6 +71,12 @@ class Forget(Tool):
         if result.removed is None:
             logger.info("Tool call: forget query=%s no_match", query[:120])
             return {"error": f'no memory matched "{query}"; nothing was removed'}
+
+        # A shared copy of a person's fact takes the person's own copy along.
+        # With no person of that name this removes nothing.
+        name, _, rest = result.removed.text.partition("：")
+        if rest:
+            forget_person_fact(deps.instance_path, name, query=rest)
 
         response: dict[str, Any] = {
             "removed": result.removed.text,
