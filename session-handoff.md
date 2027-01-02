@@ -17,6 +17,15 @@ Robot facts worth knowing: the instance directory is
 the app's verdict is away with away mode on; `reachy_companion` is the startup
 app, so check `current-app-status` before every install or trial.
 
+1.54.0 is on `main`, built, SHA-256
+`e671db595e080ea324e8cb9da6d80a990f890bbb8aaf058929775e7e05a1070e`, and not installed:
+the wheel copy waits for the owner's word. `release-1540/` on the robot holds
+the 1.53.0 wheel and an instance backup. After the copy: hash, dry run,
+`current-app-status` is `null`, the two pip steps, version, entry point,
+`pip check`. Then a memory trial with `facts` (a save with 下禮拜三 must come
+back dated and `asked`), and, with the TV free, one start through
+`PlayVideo` with the instance `.env` loaded.
+
 Not yet done on the real TV: any start. Each check found someone watching
 YouTube on it, and nothing was sent. The first cast should be watched: the log
 line `dial tv: the app launch started the video` or `… sent it to the running

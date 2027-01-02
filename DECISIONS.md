@@ -3882,3 +3882,9 @@ There is also the miss nobody can rule out: the backend answers 「記住了」 
 
 **Limits.** The TV has to be on: nothing wakes it. Ads play first and are reported as buffering. With no Chromecast around, the first video after a start takes about 6 s longer while one is looked for. The remote service is YouTube's own and undocumented; it can change without notice.
 
+**Checked on the robot without sending anything, 2027-01-02.** Four reads over two hours each found a video playing on the TV (state, position and length read through the remote session), so no start was tried: a test must not take over a screen someone is watching.
+
+**Not installed (D-073 and D-074).** The 1.54.0 wheel (SHA-256 `e671db595e080ea324e8cb9da6d80a990f890bbb8aaf058929775e7e05a1070e`) is built and on `main`. `release-1540/` on the robot holds the 1.53.0 wheel and an instance backup. The copy of the new wheel waits for the owner's word. The robot runs 1.53.0.
+
+**Not verified.** Any start, pause or stop on the real TV, by this code or any other. The asked-fact changes on the robot.
+
